@@ -90,6 +90,10 @@ Earlier run [46107503244](https://github.com/anquocviet/agent-foundry/actions/ru
 
 The canonical embedded payload includes `THIRD_PARTY_NOTICES.md` at `docs/agentfoundry/THIRD_PARTY_NOTICES.md`. [CI run 46143364701](https://github.com/anquocviet/agent-foundry/actions/runs/46143364701), commit `bc59d9255c35bf45c83ba17cd58b2f02fd798028`, passed all five native jobs including exact installed notice bytes and upstream copyright checks. This closes neither the overall license/notice review nor the explicit release-authorization gate.
 
+[CI run 46147942255](https://github.com/anquocviet/agent-foundry/actions/runs/46147942255), commit `d49aef014bb0305bdce3c809403320dcfc08c2f1`, passed clean standalone offline activation repair on native macOS x64/arm64 and Linux arm64, including read-only preview, missing executable, exact candidate digest and idempotent repeat recovery. The overall run failed because the later macOS arm64 published-upgrade check received GitHub release API HTTP 403; no full binary-failure matrix is claimed.
+
+Linux x64 public conflict continuation rejects independent retained metadata and candidate tampering using captured published v0.1.1 API/metadata and the exact published Linux binary; an intact control stages and activates its pinned candidate. Acquisition was served over fault-only local HTTP using a development baseline; this is not live staging, independent publisher authentication, or resistance to coordinated evidence tampering. Release validation rejects URL-structural asset names; synthetic public HTTP negative acceptance covers asset substitutions. Installed state does not retain prior release compatibility metadata, so same-version compatibility metadata immutability is not enforced.
+
 ## Continuation checkpoint
 
 See `docs/milestone-evidence.md`. AF-001/002 remain partial: architectural ports, complete schema/model integration and native toolchain proof are not done. Transaction journals/backups now use content-addressed images; large saved install plans remain inline and bounded. No dependency milestone is declared completed from partial code.

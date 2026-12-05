@@ -50,7 +50,8 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096
+            "maxLength": 4096,
+            "pattern": "^[A-Za-z0-9._~-]+$"
           },
           "size": {
             "type": "integer",
@@ -64,7 +65,8 @@
           "checksum_name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096
+            "maxLength": 4096,
+            "pattern": "^[A-Za-z0-9._~-]+$"
           }
         },
         "required": [
