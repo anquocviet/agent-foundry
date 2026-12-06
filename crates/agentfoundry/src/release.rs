@@ -99,8 +99,12 @@ impl ReleaseMetadata {
             validate_digest(&asset.sha256)?;
             for name in [&asset.name, &asset.checksum_name] {
                 crate::domain::RelativePath::new(name)?;
-                if name.contains('/') || !names.insert(name.as_str()) {
-                    return Err("asset names must be distinct portable basenames".into());
+                if !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+                    || !names.insert(name.as_str())
+                {
+                    return Err("asset names must be distinct URL-safe portable basenames".into());
                 }
             }
             if asset.checksum_name != format!("{}.sha256", asset.name) {
@@ -196,6 +200,34 @@ mod tests {
         next.version = "1.0.1".into();
         next.tag = "v1.0.1".into();
         next.validate_upgrade(&installed).unwrap();
+    }
+    #[test]
+    fn same_version_platform_asset_substitution_is_rejected() {
+        let installed = release();
+        let mut changed = installed.clone();
+        changed.assets.swap(0, 1);
+        assert!(changed.validate_upgrade(&installed).is_ok());
+        let first = changed.assets[0].platform.clone();
+        changed.assets[0].platform = changed.assets[1].platform.clone();
+        changed.assets[1].platform = first;
+        assert!(changed.validate().is_ok());
+        assert!(changed.validate_upgrade(&installed).is_err());
+    }
+    #[test]
+    fn asset_names_cannot_change_url_structure() {
+        for name in [
+            "binary#fragment",
+            "binary%2fother",
+            "binary?query",
+            "binary space",
+            "../binary",
+            "binary\\other",
+        ] {
+            let mut r = release();
+            r.assets[0].name = name.into();
+            r.assets[0].checksum_name = format!("{name}.sha256");
+            assert!(r.validate().is_err(), "accepted {name:?}");
+        }
     }
     #[test]
     fn path_and_schema_mismatch_fail_closed() {

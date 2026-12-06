@@ -203,6 +203,23 @@ def main():
                 reset(meta=dict(metadata, **{field: wrong}))
                 check('invalid metadata ' + field, 'INTEGRITY_FAILURE')
                 assert prefix + asset['name'] not in requests
+            for name in ('binary#fragment', 'binary%2fother', '../binary', 'binary\\other'):
+                changed = copy.deepcopy(metadata)
+                changed_asset = next(a for a in changed['assets'] if a['platform'] == platform)
+                changed_asset.update(name=name, checksum_name=name + '.sha256')
+                reset(meta=changed)
+                check('unsafe asset name ' + name, 'INTEGRITY_FAILURE')
+                assert requests == [latest, prefix + 'agentfoundry-release.json'], requests
+            changed = copy.deepcopy(metadata)
+            changed['assets'][0]['platform'] = changed['assets'][1]['platform']
+            reset(meta=changed)
+            check('duplicate metadata platform', 'INTEGRITY_FAILURE')
+            assert requests == [latest, prefix + 'agentfoundry-release.json'], requests
+            pointer = copy.deepcopy(api)
+            pointer['assets'][1]['name'] = 'substituted-binary'
+            reset(pointer=pointer)
+            check('API asset substitution', 'INTEGRITY_FAILURE')
+            assert requests == [latest, prefix + 'agentfoundry-release.json'], requests
             pointer = copy.deepcopy(api)
             pointer['assets'][0] = pointer['assets'][1]
             reset(pointer=pointer)
