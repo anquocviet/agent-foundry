@@ -18,6 +18,7 @@ struct Session {
     plan_digest: String,
     frozen: crate::models::WorkspaceSnapshot,
     target: crate::update::CandidateIdentity,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     release: Option<crate::release::ReleaseMetadata>,
     conflicts: Vec<Conflict>,
 }
@@ -35,6 +36,8 @@ fn load(root: &Path) -> Result<(Session, Plan)> {
         || session.id.is_empty()
         || session.id.len() > 128
         || !session.id.bytes().all(|b| b.is_ascii_hexdigit())
+        || session.target.version.is_empty()
+        || session.target.source.is_empty()
         || session.conflicts.is_empty()
         || session.conflicts.len() > 10000
     {
@@ -690,4 +693,83 @@ pub fn resume(root: &Path, dry: bool) -> Result<serde_json::Value> {
         }
         error
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_session_json() -> serde_json::Value {
+        let digest = "a".repeat(64);
+        serde_json::json!({
+            "schema": "agentfoundry.pending-resolution/v1",
+            "id": "abc123",
+            "plan_digest": digest,
+            "frozen": {
+                "schema": "agentfoundry.snapshot/v1",
+                "root_identity": "/fixture",
+                "generation": 0,
+                "config_digest": null,
+                "state_digest": null,
+                "entries": [
+                    {"path": ".agentfoundry/config.json", "presence": {"kind": "absent"}},
+                    {"path": ".agentfoundry/state/manifest.json", "presence": {"kind": "absent"}}
+                ]
+            },
+            "target": {
+                "version": "0.1.1",
+                "source": "b".repeat(40),
+                "payload_digest": digest,
+                "binary_digest": digest
+            },
+            "release": null,
+            "conflicts": [
+                {
+                    "target": "docs/agentfoundry/WORKFLOW.md",
+                    "base": digest,
+                    "local": digest,
+                    "upstream": digest
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn session_wire_rejects_omitted_release_and_unknown_nested_fields() {
+        assert!(serde_json::from_value::<Session>(valid_session_json()).is_ok());
+
+        let mut missing_release = valid_session_json();
+        missing_release.as_object_mut().unwrap().remove("release");
+        assert!(serde_json::from_value::<Session>(missing_release).is_err());
+
+        let mut extra_target = valid_session_json();
+        extra_target["target"]
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), serde_json::json!(true));
+        assert!(serde_json::from_value::<Session>(extra_target).is_err());
+
+        let mut extra_conflict = valid_session_json();
+        extra_conflict["conflicts"][0]
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), serde_json::json!(1));
+        assert!(serde_json::from_value::<Session>(extra_conflict).is_err());
+    }
+
+    #[test]
+    fn load_rejects_empty_target_version_or_source() {
+        let base = std::env::temp_dir().join(format!("af-sess-test-{}", crate::unique_id()));
+        std::fs::create_dir_all(base.join(".agentfoundry/runtime")).unwrap();
+        let active_path = base.join(ACTIVE);
+
+        for field in ["version", "source"] {
+            let mut value = valid_session_json();
+            value["target"][field] = serde_json::json!("");
+            std::fs::write(&active_path, serde_json::to_vec(&value).unwrap()).unwrap();
+            let err = load(&base).err().expect("expected rejection");
+            assert_eq!(err.code, "INVALID_STATE");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

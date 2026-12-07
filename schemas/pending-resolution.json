@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {"const": "agentfoundry.pending-resolution/v1"},
+    "id": {"type": "string", "pattern": "^[0-9a-fA-F]{1,128}$"},
+    "plan_digest": {"$ref": "#/$defs/digest"},
+    "frozen": {"$ref": "snapshot.json"},
+    "target": {
+      "type": "object",
+      "properties": {
+        "version": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1},
+        "payload_digest": {"$ref": "#/$defs/digest"},
+        "binary_digest": {"$ref": "#/$defs/digest"}
+      },
+      "required": ["version", "source", "payload_digest", "binary_digest"],
+      "additionalProperties": false
+    },
+    "release": {"anyOf": [{"type": "null"}, {"$ref": "release.json"}]},
+    "conflicts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "target": {"type": "string", "minLength": 1, "maxLength": 4096},
+          "base": {"$ref": "#/$defs/digest"},
+          "local": {"$ref": "#/$defs/digest"},
+          "upstream": {"$ref": "#/$defs/digest"}
+        },
+        "required": ["target", "base", "local", "upstream"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["schema", "id", "plan_digest", "frozen", "target", "release", "conflicts"],
+  "additionalProperties": false,
+  "$defs": {"digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+}
