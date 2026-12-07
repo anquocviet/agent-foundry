@@ -53,6 +53,8 @@ jobs:
             binary: target/release/agentfoundry
             packaged: agentfoundry-x86_64-unknown-linux-gnu
             fault_binary: target/fault-injection/debug/agentfoundry
+            baseline_sha256: b5a9f3a55c8f57ea26661f38f81319a246ce1ad6b533e3a71112cdf6aaacce06
+            upgrade_sha256: 0eb6f58b865a56fa20704c49fc3508a56094a6594d52d3d89038e17bf83cbb1c
           - name: Linux arm64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
@@ -71,6 +73,8 @@ jobs:
             binary: target/release/agentfoundry.exe
             packaged: agentfoundry-x86_64-pc-windows-msvc.exe
             fault_binary: target/fault-injection/debug/agentfoundry.exe
+            baseline_sha256: 8ca4d9d67d49bef9d45556834fb52ad8cd8f1f3fc541971527f9256f81a1764a
+            upgrade_sha256: a2e0dd1a192fa1c493d2ede40730bb2f8c85211c5fb0c8db097496426a6ed41e
 
     steps:
       - name: Checkout repository
@@ -334,6 +338,12 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python tests/acceptance/interactive.py ${{ matrix.binary }}
 
+      - name: Acceptance smoke - release_negative.py (POSIX)
+        if: runner.os != 'Windows'
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python -B tests/acceptance/release_negative.py ${{ matrix.fault_binary }}
+
       - name: Acceptance smoke - windows_launcher.py (Windows)
         if: runner.os == 'Windows'
         env:
@@ -353,6 +363,101 @@ jobs:
       - name: Acceptance smoke - schemas.py (Linux x64)
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: python tests/acceptance/schemas.py ${{ matrix.binary }}
+
+      - name: Native published tamper, repo-pin and pointer transition (PAR-16/T-044/T-045)
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PACKAGED_NAME: ${{ matrix.packaged }}
+          BASELINE_SHA256: ${{ matrix.baseline_sha256 }}
+          UPGRADE_SHA256: ${{ matrix.upgrade_sha256 }}
+        run: |
+          set -euo pipefail
+          baseline_src="$RUNNER_TEMP/fault-baseline-001"
+          fixtures="$RUNNER_TEMP/published-fixtures"
+          rm -rf "$baseline_src" "$fixtures"
+          python - "$baseline_src" <<'PY'
+          import hashlib, json, shutil, sys
+          from pathlib import Path
+
+          dst = Path(sys.argv[1])
+          shutil.copytree('.', dst, ignore=shutil.ignore_patterns('.git', 'target', 'dist', 'artifacts'))
+
+          cargo_toml = dst / 'crates/agentfoundry/Cargo.toml'
+          toml_text = cargo_toml.read_text(encoding='utf-8')
+          assert toml_text.count('version = "0.1.1"') == 1
+          cargo_toml.write_text(toml_text.replace('version = "0.1.1"', 'version = "0.0.1"', 1), encoding='utf-8', newline='\n')
+
+          cargo_lock = dst / 'Cargo.lock'
+          lock_text = cargo_lock.read_text(encoding='utf-8')
+          old_pkg = 'name = "agentfoundry"\nversion = "0.1.1"'
+          new_pkg = 'name = "agentfoundry"\nversion = "0.0.1"'
+          assert lock_text.count(old_pkg) == 1
+          cargo_lock.write_text(lock_text.replace(old_pkg, new_pkg, 1), encoding='utf-8', newline='\n')
+
+          manifest_path = dst / 'payload/manifest.json'
+          manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+          entry = next(e for e in manifest['entries'] if e['target'] == 'docs/agentfoundry/WORKFLOW.md')
+          wf_path = dst / entry['source']
+          wf_text = wf_path.read_text(encoding='utf-8')
+          assert wf_text.count('# Repository Understanding') == 1
+          wf_text = wf_text.replace('# Repository Understanding', '# Repository Understanding baseline', 1)
+          wf_path.write_text(wf_text, encoding='utf-8', newline='\n')
+          entry['sha256'] = hashlib.sha256(wf_path.read_bytes()).hexdigest()
+          manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
+          PY
+          cargo build --locked --features fault-injection --manifest-path "$baseline_src/Cargo.toml" --target-dir target/fault-baseline-001
+          baseline_bin="target/fault-baseline-001/debug/$(basename '${{ matrix.fault_binary }}')"
+
+          mkdir -p "$fixtures/v0.1.0" "$fixtures/v0.1.1"
+          for tag in v0.1.0 v0.1.1; do
+            curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
+              --connect-timeout 30 --max-time 180 \
+              "https://github.com/anquocviet/agent-foundry/releases/download/$tag/agentfoundry-release.json" \
+              -o "$fixtures/$tag/agentfoundry-release.json"
+            curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
+              --connect-timeout 30 --max-time 180 \
+              "https://github.com/anquocviet/agent-foundry/releases/download/$tag/$PACKAGED_NAME" \
+              -o "$fixtures/$tag/$PACKAGED_NAME"
+            chmod +x "$fixtures/$tag/$PACKAGED_NAME" || true
+          done
+          python - "$fixtures" "$PACKAGED_NAME" "$BASELINE_SHA256" "$UPGRADE_SHA256" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+
+          fixtures, name, sha_010, sha_011 = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+          expected = {
+              'v0.1.0': ('1e36498dfacf81a586c4c99675776f7425e90a9f', sha_010),
+              'v0.1.1': ('b9395577fabcc22ccde9c2c6b4be5691e92f7239', sha_011),
+          }
+          for tag, (commit, expected_sha) in expected.items():
+              meta = json.loads((fixtures / tag / 'agentfoundry-release.json').read_text(encoding='utf-8'))
+              assert meta['tag'] == tag and meta['source_commit'] == commit, meta
+              actual_sha = hashlib.sha256((fixtures / tag / name).read_bytes()).hexdigest()
+              assert actual_sha == expected_sha, (tag, actual_sha, expected_sha)
+              api = {
+                  'tag_name': meta['tag'],
+                  'draft': False,
+                  'prerelease': False,
+                  'assets': [{'name': 'agentfoundry-release.json'}]
+                  + [{'name': a[k]} for a in meta['assets'] for k in ('name', 'checksum_name')],
+              }
+              (fixtures / tag / 'api.json').write_text(json.dumps(api) + '\n', encoding='utf-8', newline='\n')
+          PY
+          python -B tests/acceptance/published_session_tamper.py \
+            "$baseline_bin" \
+            "$fixtures/v0.1.1/api.json" \
+            "$fixtures/v0.1.1/agentfoundry-release.json" \
+            "$fixtures/v0.1.1/$PACKAGED_NAME"
+          python -B tests/acceptance/repo_pin_and_pointer.py \
+            "$baseline_bin" \
+            "${{ matrix.fault_binary }}" \
+            "$fixtures/v0.1.0/api.json" \
+            "$fixtures/v0.1.0/agentfoundry-release.json" \
+            "$fixtures/v0.1.0/$PACKAGED_NAME" \
+            "$fixtures/v0.1.1/api.json" \
+            "$fixtures/v0.1.1/agentfoundry-release.json" \
+            "$fixtures/v0.1.1/$PACKAGED_NAME"
 
       - name: Archive packaged artifact and T-060 proof (no publish)
         if: always()
