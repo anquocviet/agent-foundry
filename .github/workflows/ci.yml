@@ -289,49 +289,6 @@ jobs:
           python -B tests/acceptance/clean_activation.py target/fault-injection/release/examples/check-session \
             "${{ matrix.binary }}" "$candidate/target/release/agentfoundry"
 
-      - name: Native macOS and Linux arm64 live stable bootstrap
-        if: runner.os == 'macOS' || matrix.target == 'aarch64-unknown-linux-gnu'
-        shell: bash
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/live-bootstrap-consumer"
-          bash scripts/install.sh --directory "$root" --dry-run --claude --json
-          test ! -e "$root"
-          bash scripts/install.sh --directory "$root" --claude --json
-          "$root/scripts/bin/agentfoundry" status --directory "$root" --check-updates --json > "$RUNNER_TEMP/live-status.json"
-          python - "$RUNNER_TEMP/live-status.json" <<'PY'
-          import json, sys
-          data = json.load(open(sys.argv[1]))['data']
-          assert data['release_observation']['repository'] == 'anquocviet/agent-foundry'
-          assert data['release_observation']['metadata']['tag']
-          PY
-          "$root/scripts/bin/agentfoundry" doctor --directory "$root" --json
-          "$root/scripts/bin/agentfoundry" update --directory "$root" --json
-
-      - name: Native macOS and Linux arm64 published upgrade 0.1.0 to 0.1.1
-        if: github.event_name == 'workflow_dispatch' && inputs.published_upgrade && (runner.os == 'macOS' || matrix.target == 'aarch64-unknown-linux-gnu')
-        shell: bash
-        env:
-          TMPDIR: ${{ runner.temp }}
-          TARGET: ${{ matrix.target }}
-          BASELINE_SHA256: ${{ matrix.baseline_sha256 }}
-          UPGRADE_SHA256: ${{ matrix.upgrade_sha256 }}
-        run: |
-          set -euo pipefail
-          baseline="$RUNNER_TEMP/agentfoundry-v0.1.0"
-          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
-            --connect-timeout 30 --max-time 180 \
-            "https://github.com/anquocviet/agent-foundry/releases/download/v0.1.0/agentfoundry-$TARGET" -o "$baseline"
-          python - "$baseline" "$BASELINE_SHA256" <<'PY'
-          import hashlib, sys
-          from pathlib import Path
-          assert hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest() == sys.argv[2], 'baseline digest mismatch'
-          PY
-          chmod +x "$baseline"
-          python -B tests/acceptance/published_upgrade.py "$baseline" 0.1.1 "$UPGRADE_SHA256"
-
       - name: Acceptance smoke - interactive.py (POSIX)
         if: runner.os != 'Windows'
         env:
@@ -458,6 +415,49 @@ jobs:
             "$fixtures/v0.1.1/api.json" \
             "$fixtures/v0.1.1/agentfoundry-release.json" \
             "$fixtures/v0.1.1/$PACKAGED_NAME"
+
+      - name: Native macOS and Linux arm64 live stable bootstrap
+        if: runner.os == 'macOS' || matrix.target == 'aarch64-unknown-linux-gnu'
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/live-bootstrap-consumer"
+          bash scripts/install.sh --directory "$root" --dry-run --claude --json
+          test ! -e "$root"
+          bash scripts/install.sh --directory "$root" --claude --json
+          "$root/scripts/bin/agentfoundry" status --directory "$root" --check-updates --json > "$RUNNER_TEMP/live-status.json"
+          python - "$RUNNER_TEMP/live-status.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))['data']
+          assert data['release_observation']['repository'] == 'anquocviet/agent-foundry'
+          assert data['release_observation']['metadata']['tag']
+          PY
+          "$root/scripts/bin/agentfoundry" doctor --directory "$root" --json
+          "$root/scripts/bin/agentfoundry" update --directory "$root" --json
+
+      - name: Native macOS and Linux arm64 published upgrade 0.1.0 to 0.1.1
+        if: github.event_name == 'workflow_dispatch' && inputs.published_upgrade && (runner.os == 'macOS' || matrix.target == 'aarch64-unknown-linux-gnu')
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TARGET: ${{ matrix.target }}
+          BASELINE_SHA256: ${{ matrix.baseline_sha256 }}
+          UPGRADE_SHA256: ${{ matrix.upgrade_sha256 }}
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/agentfoundry-v0.1.0"
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
+            --connect-timeout 30 --max-time 180 \
+            "https://github.com/anquocviet/agent-foundry/releases/download/v0.1.0/agentfoundry-$TARGET" -o "$baseline"
+          python - "$baseline" "$BASELINE_SHA256" <<'PY'
+          import hashlib, sys
+          from pathlib import Path
+          assert hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest() == sys.argv[2], 'baseline digest mismatch'
+          PY
+          chmod +x "$baseline"
+          python -B tests/acceptance/published_upgrade.py "$baseline" 0.1.1 "$UPGRADE_SHA256"
 
       - name: Archive packaged artifact and T-060 proof (no publish)
         if: always()
