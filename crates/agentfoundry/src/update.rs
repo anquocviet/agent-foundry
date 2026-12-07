@@ -26,6 +26,7 @@ pub struct TextConflict {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CandidateIdentity {
     pub version: String,
     pub source: String,

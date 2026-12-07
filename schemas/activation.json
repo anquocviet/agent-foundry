@@ -4,19 +4,20 @@
   "properties": {
     "schema": {"const": "agentfoundry.activation/v1"},
     "id": {"type": "string", "pattern": "^[0-9a-fA-F]{1,128}$"},
-    "root_identity": {"type": "string"},
+    "root_identity": {"type": "string", "minLength": 1},
     "before_state": {"$ref": "#/$defs/digest"},
     "after_state": {"$ref": "#/$defs/digest"},
     "before_binary": {"$ref": "#/$defs/digest"},
     "target": {
       "type": "object",
       "properties": {
-        "version": {"type": "string"},
-        "source": {"type": "string"},
+        "version": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1},
         "payload_digest": {"$ref": "#/$defs/digest"},
         "binary_digest": {"$ref": "#/$defs/digest"}
       },
-      "required": ["version", "source", "payload_digest", "binary_digest"]
+      "required": ["version", "source", "payload_digest", "binary_digest"],
+      "additionalProperties": false
     },
     "release": {"anyOf": [{"type": "null"}, {"$ref": "release.json"}]},
     "mode": {"type": "integer", "minimum": 0, "maximum": 511}

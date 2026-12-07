@@ -38,6 +38,8 @@ fn load_record(root: &Path) -> Result<Record> {
         || r.id.is_empty()
         || r.id.len() > 128
         || !r.id.bytes().all(|b| b.is_ascii_hexdigit())
+        || r.target.version.is_empty()
+        || r.target.source.is_empty()
         || Some(r.root_identity.clone()) != fs::root_identity(root)?
         || r.mode & !0o777 != 0
     {
@@ -360,4 +362,64 @@ pub(crate) fn recover_locked(root: &Path, dry: bool) -> Result<serde_json::Value
         }
         error
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_record_json(root_identity: &str) -> serde_json::Value {
+        let digest = "a".repeat(64);
+        serde_json::json!({
+            "schema": "agentfoundry.activation/v1",
+            "id": "abc123",
+            "root_identity": root_identity,
+            "before_state": digest,
+            "after_state": digest,
+            "before_binary": digest,
+            "target": {
+                "version": "0.1.1",
+                "source": "b".repeat(40),
+                "payload_digest": digest,
+                "binary_digest": digest,
+            },
+            "release": null,
+            "mode": 0o755,
+        })
+    }
+
+    #[test]
+    fn activation_record_wire_rejects_omitted_release_and_unknown_target_fields() {
+        let mut missing_release = valid_record_json("/fixture");
+        missing_release.as_object_mut().unwrap().remove("release");
+        assert!(serde_json::from_value::<Record>(missing_release).is_err());
+
+        let mut extra_target = valid_record_json("/fixture");
+        extra_target["target"]
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), serde_json::json!(true));
+        assert!(serde_json::from_value::<Record>(extra_target).is_err());
+    }
+
+    #[test]
+    fn load_record_rejects_empty_target_version_or_source() {
+        let base = std::env::temp_dir().join(format!("af-act-test-{}", crate::unique_id()));
+        std::fs::create_dir_all(base.join(".agentfoundry/runtime")).unwrap();
+        let identity = fs::root_identity(&base).unwrap().unwrap();
+        let record_path = base.join(RECORD);
+
+        for field in ["version", "source"] {
+            let mut value = valid_record_json(&identity);
+            value["target"][field] = serde_json::json!("");
+            std::fs::write(&record_path, serde_json::to_vec(&value).unwrap()).unwrap();
+            let err = load_record(&base).err().expect("expected rejection");
+            assert_eq!(err.code, "RECOVERY_BLOCKED");
+        }
+
+        let valid = valid_record_json(&identity);
+        std::fs::write(&record_path, serde_json::to_vec(&valid).unwrap()).unwrap();
+        assert!(load_record(&base).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
