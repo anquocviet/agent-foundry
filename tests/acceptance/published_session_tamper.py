@@ -22,12 +22,14 @@ from native_matrix import snapshot
 
 
 def main():
-    assert os.name == 'posix', 'requires a native Unix fault baseline and release asset'
     baseline, api_path, metadata_path, asset_path = map(lambda p: Path(p).resolve(), sys.argv[1:])
     api_bytes, metadata_bytes, candidate = (p.read_bytes() for p in (api_path, metadata_path, asset_path))
     api, metadata = json.loads(api_bytes), json.loads(metadata_bytes)
-    platform = ('aarch64' if os.uname().machine in ('aarch64', 'arm64') else 'x86_64')
-    platform += '-apple-darwin' if sys.platform == 'darwin' else '-unknown-linux-gnu'
+    if sys.platform == 'win32':
+        platform = 'x86_64-pc-windows-msvc'
+    else:
+        platform = ('aarch64' if os.uname().machine in ('aarch64', 'arm64') else 'x86_64')
+        platform += '-apple-darwin' if sys.platform == 'darwin' else '-unknown-linux-gnu'
     asset = next(a for a in metadata['assets'] if a['platform'] == platform)
     assert api['tag_name'] == metadata['tag'] and not api['draft'] and not api['prerelease']
     assert asset['size'] == len(candidate) and asset['sha256'] == hashlib.sha256(candidate).hexdigest()
@@ -35,7 +37,18 @@ def main():
 
     def run(binary, root, *args):
         result = subprocess.run([str(binary), *args, '--directory', str(root), '--json'],
-                                env=env, capture_output=True, text=True, timeout=180)
+                                env=env, capture_output=True, text=True,
+                                encoding='utf-8', errors='replace', timeout=180)
+        return result.returncode, json.loads(result.stdout)
+
+    def run_installed(root, *args):
+        if sys.platform == 'win32':
+            cmd = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                   str(root / 'scripts/agentfoundry.ps1'), *args, '--directory', str(root), '--json']
+        else:
+            cmd = [str(root / 'scripts/bin/agentfoundry'), *args, '--directory', str(root), '--json']
+        result = subprocess.run(cmd, env=env, capture_output=True, text=True,
+                                encoding='utf-8', errors='replace', timeout=180)
         return result.returncode, json.loads(result.stdout)
 
     identity = json.loads(subprocess.check_output([str(baseline), '--version', '--json'], env=env))['data']
@@ -76,7 +89,7 @@ def main():
             root = Path(directory)
             code, result = run(baseline, root, 'install')
             assert code == 0 and result['code'] == 'OK', result
-            binary = root / 'scripts/bin/agentfoundry'
+            binary = root / ('scripts/bin/agentfoundry.exe' if sys.platform == 'win32' else 'scripts/bin/agentfoundry')
             workflow = root / entry['target']
             old = workflow.read_bytes().splitlines(keepends=True)
             new = incoming.splitlines(keepends=True)
@@ -85,7 +98,7 @@ def main():
             assert changes, 'baseline and published candidate need a changed WORKFLOW line'
             _, start, end, _, _ = changes[0]
             workflow.write_bytes(b''.join(old[:start]) + b'Consumer conflict\n' + b''.join(old[end:]))
-            code, result = run(binary, root, 'update')
+            code, result = run_installed(root, 'update')
             assert code == 3 and result['code'] == 'CONFLICT_PENDING' and result['mutation'] == 'staged_only', result
             control = root / '.agentfoundry/runtime/resolution.json'
             original = control.read_bytes()
@@ -101,13 +114,13 @@ def main():
             assert hashlib.sha256(candidate_object.read_bytes()).hexdigest() == asset['sha256']
 
             before = snapshot(root)
-            code, result = run(binary, root, 'update', '--continue', '--dry-run')
+            code, result = run_installed(root, 'update', '--continue', '--dry-run')
             assert code == 0 and result['code'] == 'OK' and result['mutation'] == 'none', result
             assert snapshot(root) == before
             candidate_object.write_bytes(b'tampered published candidate')
             for options in (('--continue', '--dry-run'), ('--continue',)):
                 before = snapshot(root)
-                code, result = run(binary, root, 'update', *options)
+                code, result = run_installed(root, 'update', *options)
                 assert code == 8 and result['code'] == 'RECOVERY_BLOCKED' and result['mutation'] == 'none', result
                 assert snapshot(root) == before
             candidate_object.write_bytes(candidate)
@@ -123,14 +136,14 @@ def main():
                     next(a for a in value['release']['assets'] if a['platform'] == platform)['sha256'] = '0' * 64
                 else:
                     value['release']['handoff_protocol'] = 2
-                control.write_text(json.dumps(value))
+                control.write_text(json.dumps(value), encoding='utf-8')
                 for options in (('--continue', '--dry-run'), ('--continue',)):
                     before = snapshot(root)
-                    code, result = run(binary, root, 'update', *options)
+                    code, result = run_installed(root, 'update', *options)
                     assert code == 5 and result['code'] == 'INTEGRITY_FAILURE' and result['mutation'] == 'none', (change, result)
                     assert snapshot(root) == before, change
             control.write_bytes(original)
-            code, result = run(binary, root, 'update', '--continue')
+            code, result = run_installed(root, 'update', '--continue')
             assert code == 0 and result['code'] == 'OK' and result['mutation'] == 'applied', result
             assert not control.exists() and workflow.read_bytes() == b'Consumer resolution\n'
             assert hashlib.sha256(binary.read_bytes()).hexdigest() == asset['sha256']
