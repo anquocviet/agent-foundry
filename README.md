@@ -2,7 +2,7 @@
 
 Transactional agent-harness distribution, conflict-safe cross-release updater, crash recovery engine, and evidence-authenticated repository onboarding toolkit.
 
-> **Release status**: Prepared for `v1.0.0` owner sign-off from development baseline `0.1.1`. Per ADR-012 and [Release Readiness Review](docs/release-readiness-review.md), promoting to `v1.0.0` requires five-host CI verification and explicit owner authorization.
+> **Release status**: Prepared for `v1.0.0` release following five-host CI verification ([CI 48032817324](https://github.com/anquocviet/agent-foundry/actions/runs/48032817324)) and explicit owner authorization in [Release Readiness Review](docs/release-readiness-review.md).
 
 ---
 
@@ -65,21 +65,21 @@ cargo build --locked --features fault-injection --target-dir target/fault-inject
 python3 tests/acceptance/crashes.py target/fault-injection/debug/agentfoundry --all-files
 ```
 
-Individual commands (replace `0.1.1` if `Cargo.toml` version changes):
+Individual commands (replace `1.0.0` if `Cargo.toml` version changes):
 
 ```sh
 cargo test --workspace --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 python3 scripts/package-local.py
-python3 tests/acceptance/check.py artifacts/0.1.1/agentfoundry-linux-x64
+python3 tests/acceptance/check.py artifacts/1.0.0/agentfoundry-linux-x64
 python3 -m unittest discover -s tests/evidence -p check.py -v
-python3 tests/acceptance/payload.py artifacts/0.1.1/agentfoundry-linux-x64
-python3 tests/acceptance/no_bypass.py artifacts/0.1.1/agentfoundry-linux-x64
-python3 tests/acceptance/saved_plan.py artifacts/0.1.1/agentfoundry-linux-x64
-python3 tests/acceptance/inventory.py artifacts/0.1.1/agentfoundry-linux-x64
-python3 tests/acceptance/doctor.py artifacts/0.1.1/agentfoundry-linux-x64
-python3 tests/acceptance/schemas.py artifacts/0.1.1/agentfoundry-linux-x64
-python3 tests/acceptance/onboarding_pilot.py artifacts/0.1.1/agentfoundry-linux-x64
+python3 tests/acceptance/payload.py artifacts/1.0.0/agentfoundry-linux-x64
+python3 tests/acceptance/no_bypass.py artifacts/1.0.0/agentfoundry-linux-x64
+python3 tests/acceptance/saved_plan.py artifacts/1.0.0/agentfoundry-linux-x64
+python3 tests/acceptance/inventory.py artifacts/1.0.0/agentfoundry-linux-x64
+python3 tests/acceptance/doctor.py artifacts/1.0.0/agentfoundry-linux-x64
+python3 tests/acceptance/schemas.py artifacts/1.0.0/agentfoundry-linux-x64
+python3 tests/acceptance/onboarding_pilot.py artifacts/1.0.0/agentfoundry-linux-x64
 python3 -B examples/workflow_examples.py
 python3 -B tests/acceptance/workflow_examples.py
 ```
@@ -90,8 +90,8 @@ Windows native verification (PowerShell, fresh checkout with `.gitattributes` ap
 cargo test --workspace --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 python scripts/package-local.py
-python tests/acceptance/check.py artifacts/0.1.1/agentfoundry-windows-x64.exe
-python tests/acceptance/payload.py artifacts/0.1.1/agentfoundry-windows-x64.exe
+python tests/acceptance/check.py artifacts/1.0.0/agentfoundry-windows-x64.exe
+python tests/acceptance/payload.py artifacts/1.0.0/agentfoundry-windows-x64.exe
 cargo build --locked --features fault-injection --target-dir target/fault-injection
 python tests/acceptance/crashes.py target/fault-injection/debug/agentfoundry.exe
 python -B tests/acceptance/release_negative.py target/fault-injection/debug/agentfoundry.exe
@@ -104,8 +104,8 @@ python -B tests/acceptance/release_negative.py target/fault-injection/debug/agen
 Use a disposable target outside this source repository:
 
 ```sh
-artifacts/0.1.1/agentfoundry-linux-x64 install --directory /tmp/af-example --dry-run --json
-artifacts/0.1.1/agentfoundry-linux-x64 install --directory /tmp/af-example --json
+artifacts/1.0.0/agentfoundry-linux-x64 install --directory /tmp/af-example --dry-run --json
+artifacts/1.0.0/agentfoundry-linux-x64 install --directory /tmp/af-example --json
 /tmp/af-example/scripts/bin/agentfoundry status --directory /tmp/af-example --json
 ```
 
