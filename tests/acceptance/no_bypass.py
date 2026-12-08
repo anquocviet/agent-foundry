@@ -20,6 +20,12 @@ with tempfile.TemporaryDirectory(prefix='agentfoundry-no-bypass-') as directory:
     assert not (Path(directory) / '.agentfoundry/runtime/transaction.json').exists()
     # Exercise recovery too: an install-only probe cannot reach recovery error hooks.
     root = Path(directory).resolve()
+    with tempfile.TemporaryDirectory(prefix='af-no-bypass-plan-') as plan_dir:
+        plan_probe = Path(plan_dir) / 'plan.json'
+        subprocess.run([str(binary), 'install', '--directory', directory, '--dry-run', '--plan-out', str(plan_probe), '--json'], check=True, capture_output=True, text=True)
+        probe_meta = json.loads(plan_probe.read_bytes())
+    root_str = probe_meta['root']
+    root_id = probe_meta['root_identity']
     state_path = root / '.agentfoundry/state/manifest.json'
     state = json.loads(state_path.read_bytes())
     target = root / 'AGENTS.md'
@@ -30,8 +36,6 @@ with tempfile.TemporaryDirectory(prefix='agentfoundry-no-bypass-') as directory:
     images.mkdir(parents=True)
     for image in (before, after):
         (images / hashlib.sha256(image).hexdigest()).write_bytes(image)
-    root_str = f'\\\\?\\{root.resolve()}' if sys.platform == 'win32' else str(root)
-    root_id = root_str if sys.platform == 'win32' else f'{root.stat().st_dev}:{root.stat().st_ino}:{root}'
     plan = {'schema': 'agentfoundry.stored-plan/v1', 'root': root_str,
             'root_identity': root_id,
             'payload_digest': state['payload_digest'],
