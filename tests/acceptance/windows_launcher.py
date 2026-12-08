@@ -110,16 +110,49 @@ def find_fault_binary(repo_root: Path, native_bin: Path) -> Path:
 
 
 def query_root_identity(consumer: Path) -> str:
-    bin_path = consumer / "scripts" / "bin" / ("agentfoundry.exe" if sys.platform == "win32" else "agentfoundry")
-    with tempfile.TemporaryDirectory(prefix="af-root-id-") as tmp:
-        plan_path = Path(tmp) / "plan.json"
-        subprocess.run(
-            [str(bin_path), "install", "--dry-run", "--merge", "--directory", str(consumer), "--plan-out", str(plan_path), "--json"],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return json.loads(plan_path.read_text(encoding="utf-8"))["root_identity"]
+    from ctypes import wintypes
+
+    class ByHandleFileInformation(ctypes.Structure):
+        _fields_ = [
+            ("dwFileAttributes", wintypes.DWORD),
+            ("ftCreationTime", wintypes.FILETIME),
+            ("ftLastAccessTime", wintypes.FILETIME),
+            ("ftLastWriteTime", wintypes.FILETIME),
+            ("dwVolumeSerialNumber", wintypes.DWORD),
+            ("nFileSizeHigh", wintypes.DWORD),
+            ("nFileSizeLow", wintypes.DWORD),
+            ("nNumberOfLinks", wintypes.DWORD),
+            ("nFileIndexHigh", wintypes.DWORD),
+            ("nFileIndexLow", wintypes.DWORD),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_file = kernel.CreateFileW
+    create_file.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    create_file.restype = wintypes.HANDLE
+    get_info = kernel.GetFileInformationByHandle
+    get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(ByHandleFileInformation)]
+    get_info.restype = wintypes.BOOL
+    close_handle = kernel.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+
+    handle = create_file(str(consumer), 0, 0x7, None, 3, 0x02200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        info = ByHandleFileInformation()
+        if not get_info(handle, ctypes.byref(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        close_handle(handle)
+    return (
+        f"{info.dwVolumeSerialNumber:x}:{info.nFileIndexHigh:x}:"
+        f"{info.nFileIndexLow:x}:\\\\?\\{consumer.resolve()}"
+    )
 
 
 def stage_activation(
