@@ -16,6 +16,10 @@ with tempfile.TemporaryDirectory(prefix='af-activation-mutation-') as directory:
         return result, json.loads(result.stdout)
     result, _ = run('install')
     assert result.returncode == 0
+    plan_probe = Path(directory) / 'plan-probe.json'
+    probe_res, _ = run('install', '--dry-run', '--plan-out', str(plan_probe))
+    assert probe_res.returncode == 0, probe_res
+    root_identity = json.loads(plan_probe.read_bytes())['root_identity']
     state_path = root / '.agentfoundry/state/manifest.json'
     state = json.loads(state_path.read_bytes())
     original = state_path.read_bytes()
@@ -30,7 +34,6 @@ with tempfile.TemporaryDirectory(prefix='af-activation-mutation-') as directory:
     object_path = root / '.agentfoundry/backups/abc/objects' / candidate_hash
     object_path.parent.mkdir(parents=True)
     object_path.write_bytes(candidate)
-    root_identity = f'\\\\?\\{root.resolve()}' if sys.platform == 'win32' else f'{root.stat().st_dev}:{root.stat().st_ino}:{root}'
     record = {'schema': 'agentfoundry.activation/v1', 'id': 'abc',
               'root_identity': root_identity,
               'before_state': digest(original), 'after_state': digest(target_state),

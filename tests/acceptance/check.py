@@ -351,10 +351,13 @@ with tempfile.TemporaryDirectory(prefix='agentfoundry-acceptance-') as temp:
     assert snapshot(optional) == damaged_snapshot
     recovery = base / 'recovery'
     recovery.mkdir()
+    rec_plan = base / 'recovery-plan.json'
+    run(recovery, 'install', '--dry-run', '--plan-out', str(rec_plan))
+    rec_meta = json.loads(rec_plan.read_bytes())
+    rec_root = rec_meta['root']
+    rec_identity = rec_meta['root_identity']
     plan_bytes = plan_file.read_bytes()
     frozen = json.loads(plan_bytes)
-    rec_root = f'\\\\?\\{recovery.resolve()}' if sys.platform == 'win32' else str(recovery)
-    rec_identity = rec_root if sys.platform == 'win32' else f'{recovery.stat().st_dev}:{recovery.stat().st_ino}:{recovery}'
     frozen['root'] = rec_root
     first = frozen['operations'][0].copy()
     stored_ops = []

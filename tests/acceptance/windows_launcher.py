@@ -109,12 +109,26 @@ def find_fault_binary(repo_root: Path, native_bin: Path) -> Path:
     )
 
 
+def query_root_identity(consumer: Path) -> str:
+    bin_path = consumer / "scripts" / "bin" / ("agentfoundry.exe" if sys.platform == "win32" else "agentfoundry")
+    with tempfile.TemporaryDirectory(prefix="af-root-id-") as tmp:
+        plan_path = Path(tmp) / "plan.json"
+        subprocess.run(
+            [str(bin_path), "install", "--dry-run", "--merge", "--directory", str(consumer), "--plan-out", str(plan_path), "--json"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return json.loads(plan_path.read_text(encoding="utf-8"))["root_identity"]
+
+
 def stage_activation(
     consumer: Path,
     act_id: str,
     candidate_bytes: bytes,
     before_bin_bytes: bytes,
 ) -> tuple[Path, Path, str]:
+    root_identity = query_root_identity(consumer)
     candidate_digest = digest(candidate_bytes)
     before_bin_digest = digest(before_bin_bytes)
 
@@ -130,7 +144,6 @@ def stage_activation(
     target_state_bytes = json.dumps(state_data, indent=2).encode("utf-8")
     state_file.write_bytes(target_state_bytes)
 
-    root_identity = f"\\\\?\\{consumer.resolve()}"
     act_record = {
         "schema": "agentfoundry.activation/v1",
         "id": act_id,
@@ -242,6 +255,7 @@ def main():
         assert distinct_bin_digest != original_bin_digest
 
         # Staged backup candidate object
+        root_identity = query_root_identity(consumer)
         backup_act_id = "abc001"
         backup_dir = consumer / ".agentfoundry" / "backups" / backup_act_id / "objects"
         backup_dir.mkdir(parents=True, exist_ok=True)
@@ -256,7 +270,6 @@ def main():
         state_file.write_bytes(target_state_bytes)
 
         # Write activation record
-        root_identity = f"\\\\?\\{consumer.resolve()}"
         act_record = {
             "schema": "agentfoundry.activation/v1",
             "id": backup_act_id,
