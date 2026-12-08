@@ -19,18 +19,49 @@ import time
 
 from native_matrix import snapshot
 
+try:
+    from jsonschema import Draft202012Validator
+except ImportError:
+    Draft202012Validator = None
+
 PLATFORMS = ('aarch64-apple-darwin', 'x86_64-apple-darwin',
              'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu',
              'x86_64-pc-windows-msvc')
 
+ENVELOPE_VALIDATOR = (
+    Draft202012Validator(
+        json.loads(
+            (Path(__file__).resolve().parents[2] / 'schemas/command-result.json').read_text(encoding='utf-8')
+        )
+    )
+    if Draft202012Validator is not None
+    else None
+)
 
-def cli(binary, root, env, *args, code=0, error='OK'):
+
+def cli(binary, root, env, *args, code=0, error='OK', launcher=None):
     if code == 1:
         code = 7 if error in ('NETWORK_ERROR', 'RELEASE_UNAVAILABLE') else 5
-    result = subprocess.run([str(binary), *args, '--directory', str(root), '--json'],
-                            env=env, capture_output=True, text=True, timeout=100)
+    if launcher is not None:
+        cmd = [
+            'powershell.exe',
+            '-NoProfile',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-File',
+            str(launcher),
+            *args,
+            '--directory',
+            str(root),
+            '--json',
+        ]
+    else:
+        cmd = [str(binary), *args, '--directory', str(root), '--json']
+    result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=100)
     value = json.loads(result.stdout)  # Also rejects multiple envelopes/trailing output.
     assert result.returncode == code, (args, result.returncode, value, result.stderr)
+    if ENVELOPE_VALIDATOR is not None:
+        ENVELOPE_VALIDATOR.validate(value)
     assert value['command'] == args[0], value
     assert value['schema'] == 'agentfoundry.command-result/v1', value
     assert value['status'] == ('ok' if code == 0 else 'blocked'), value
@@ -47,9 +78,51 @@ def cli(binary, root, env, *args, code=0, error='OK'):
     return value
 
 
+def build_probe_pair(work, trace, export_path):
+    if sys.platform != 'win32':
+        probe = ('#!' + sys.executable + '\n'
+                 'import hashlib,json,pathlib,sys\n'
+                 f'with open({str(trace)!r}, "a") as log: log.write(json.dumps(sys.argv[1:])+"\\n")\n'
+                 'if sys.argv[1:] != ["distribution", "--json"]: sys.exit(97)\n'
+                 f'data=json.loads(pathlib.Path({str(export_path)!r}).read_text())\n'
+                 'data["binary_digest"]=hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()\n'
+                 'print(json.dumps(data))\n'
+                 '# hash fixture: A\n').encode()
+        wrong_hash_probe = probe[:-2] + b'B\n'
+        assert len(wrong_hash_probe) == len(probe)
+        wrong_hash_path = work / 'wrong-hash-probe'
+        wrong_hash_path.write_bytes(wrong_hash_probe)
+        wrong_hash_path.chmod(0o755)
+        return probe, wrong_hash_probe, wrong_hash_path
+
+    src = work / 'probe.rs'
+    trace_lit = json.dumps(str(trace))
+    export_lit = json.dumps(str(export_path))
+    src.write_text(
+        'use std::io::Write;\n'
+        'fn main() {\n'
+        '    let args: Vec<String> = std::env::args().skip(1).collect();\n'
+        f'    let mut f = std::fs::OpenOptions::new().create(true).append(true).open({trace_lit}).unwrap();\n'
+        '    let line = format!("[{}]\\n", args.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join(", "));\n'
+        '    f.write_all(line.as_bytes()).unwrap();\n'
+        '    if args != ["distribution", "--json"] { std::process::exit(97); }\n'
+        f'    let text = std::fs::read_to_string({export_lit}).unwrap();\n'
+        '    print!("{text}");\n'
+        '    #[cfg(fixture_b)] { let _ = "B"; }\n'
+        '}\n',
+        encoding='utf-8',
+    )
+    probe_a = work / 'probe_a.exe'
+    probe_b = work / 'probe_b.exe'
+    subprocess.run(['rustc', '-O', str(src), '-o', str(probe_a)], check=True, capture_output=True, text=True)
+    subprocess.run(['rustc', '-O', '--cfg', 'fixture_b', str(src), '-o', str(probe_b)], check=True, capture_output=True, text=True)
+    probe = probe_a.read_bytes()
+    wrong_hash_probe = probe_b.read_bytes()
+    assert hashlib.sha256(probe).hexdigest() != hashlib.sha256(wrong_hash_probe).hexdigest()
+    return probe, wrong_hash_probe, probe_b
+
+
 def main():
-    # ponytail: Unix executable fixture; native Windows needs a compiled probe executable.
-    assert os.name == 'posix', 'this probe fixture requires Unix executable scripts'
     binary = Path(sys.argv[1]).resolve()
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('AF_', 'AGENTFOUNDRY_'))}
@@ -62,35 +135,31 @@ def main():
         assert identity['fault_injection'] is True, identity
         exported = cli(binary, root, env, 'distribution')['data']
         cli(binary, root, env, 'install')
-        selected = root / 'scripts/bin/agentfoundry'
-        platform = ('aarch64' if os.uname().machine in ('aarch64', 'arm64') else 'x86_64')
-        platform += '-apple-darwin' if sys.platform == 'darwin' else '-unknown-linux-gnu'
+        selected = root / ('scripts/bin/agentfoundry.exe' if sys.platform == 'win32' else 'scripts/bin/agentfoundry')
+        launcher = (root / 'scripts/agentfoundry.ps1') if sys.platform == 'win32' else None
+        if sys.platform == 'win32':
+            platform = 'x86_64-pc-windows-msvc'
+        else:
+            platform = ('aarch64' if os.uname().machine in ('aarch64', 'arm64') else 'x86_64')
+            platform += '-apple-darwin' if sys.platform == 'darwin' else '-unknown-linux-gnu'
         version = str(int(identity['version'].split('.')[0]) + 1) + '.0.0'
         tag = 'v' + version
         prefix = '/anquocviet/agent-foundry/releases/download/' + tag + '/'
         latest = '/repos/anquocviet/agent-foundry/releases/latest'
         trace = work / 'launches.jsonl'
         export_path = work / 'export.json'
-        probe_identity = copy.deepcopy(exported)
-        probe_identity.update(version=version, source='a' * 40)
-        export_path.write_text(json.dumps(probe_identity))
-        # Log every execution independently of the CLI result. Any handoff or activation
-        # would add a non-distribution launch or change the complete consumer snapshot.
-        probe = ('#!' + sys.executable + '\n'
-                 'import hashlib,json,pathlib,sys\n'
-                 f'with open({str(trace)!r}, "a") as log: log.write(json.dumps(sys.argv[1:])+"\\n")\n'
-                 'if sys.argv[1:] != ["distribution", "--json"]: sys.exit(97)\n'
-                 f'data=json.loads(pathlib.Path({str(export_path)!r}).read_text())\n'
-                 'data["binary_digest"]=hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()\n'
-                 'print(json.dumps(data))\n'
-                 '# hash fixture: A\n').encode()
+        probe, wrong_hash_probe, wrong_hash_path = build_probe_pair(work, trace, export_path)
         sha = hashlib.sha256(probe).hexdigest()
+        probe_identity = copy.deepcopy(exported)
+        probe_identity.update(version=version, source='a' * 40, binary_digest=sha)
+        export_path.write_text(json.dumps(probe_identity))
         metadata = dict(schema='agentfoundry.release/v1', version=version, tag=tag,
                         source_commit='a' * 40, payload_digest=exported['payload_digest'],
                         state_schema_min=1, state_schema_max=1, handoff_protocol=1,
-                        assets=[dict(platform=p, name='agentfoundry-' + p,
+                        assets=[dict(platform=p,
+                                     name='agentfoundry-' + p + ('.exe' if p.endswith('windows-msvc') else ''),
                                      size=len(probe), sha256=sha,
-                                     checksum_name='agentfoundry-' + p + '.sha256')
+                                     checksum_name='agentfoundry-' + p + ('.exe' if p.endswith('windows-msvc') else '') + '.sha256')
                                 for p in PLATFORMS])
         asset = next(a for a in metadata['assets'] if a['platform'] == platform)
         api = dict(tag_name=tag, draft=False, prerelease=False,
@@ -137,13 +206,15 @@ def main():
         env['AGENTFOUNDRY_RELEASE_HTTP_PORT'] = str(server.server_port)
         count = 0
 
-        def reset(meta=None, pointer=None, candidate=probe):
+        def reset(meta=None, pointer=None, candidate=probe, tag_override=None):
+            active_tag = tag_override or tag
+            active_prefix = '/anquocviet/agent-foundry/releases/download/' + active_tag + '/'
             routes.clear()
             routes[latest] = (200, json.dumps(pointer or api).encode(), {}, 0, False)
-            routes[prefix + 'agentfoundry-release.json'] = (
+            routes[active_prefix + 'agentfoundry-release.json'] = (
                 200, json.dumps(meta or metadata).encode(), {}, 0, False)
-            routes[prefix + asset['name']] = (200, candidate, {}, 0, False)
-            routes[prefix + asset['checksum_name']] = (
+            routes[active_prefix + asset['name']] = (200, candidate, {}, 0, False)
+            routes[active_prefix + asset['checksum_name']] = (
                 200, f"{sha}  {asset['name']}\n".encode(), {}, 0, False)
             requests.clear()
             trace.unlink(missing_ok=True)
@@ -152,7 +223,7 @@ def main():
             nonlocal count
             before = snapshot(root)
             started = time.monotonic()
-            value = cli(selected, root, env, *args, code=code, error=error)
+            value = cli(selected, root, env, *args, code=code, error=error, launcher=launcher)
             elapsed = time.monotonic() - started
             assert snapshot(root) == before, name
             actual = [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
@@ -177,11 +248,6 @@ def main():
                 reset()
                 check('probe ' + field, 'INTEGRITY_FAILURE', launches=1, message=message)
             export_path.write_text(json.dumps(probe_identity))
-            wrong_hash_probe = probe[:-2] + b'B\n'
-            assert len(wrong_hash_probe) == len(probe)
-            wrong_hash_path = work / 'wrong-hash-probe'
-            wrong_hash_path.write_bytes(wrong_hash_probe)
-            wrong_hash_path.chmod(0o755)
             trace.unlink(missing_ok=True)
             proof = subprocess.run([str(wrong_hash_path), 'distribution', '--json'],
                                    env=env, capture_output=True, timeout=30)
@@ -189,8 +255,16 @@ def main():
             assert trace.read_text().splitlines() == ['["distribution", "--json"]']
             reset(candidate=wrong_hash_probe)
             check('asset hash mismatch', 'INTEGRITY_FAILURE', message='digest mismatch')
-            reset(candidate=probe[:-1])
+            reset(candidate=probe + b'\x00' if sys.platform == 'win32' else probe[:-1])
             check('asset size mismatch', 'INTEGRITY_FAILURE', message='size mismatch')
+            for label, ver_override, message in (
+                    ('downgrade rejected', '0.0.1', 'downgrade'),
+                    ('same-version identity mismatch', identity['version'], 'immutable same-version')):
+                ver_tag = 'v' + ver_override
+                ver_meta = dict(metadata, version=ver_override, tag=ver_tag, source_commit='c' * 40)
+                ver_api = dict(api, tag_name=ver_tag)
+                reset(meta=ver_meta, pointer=ver_api, tag_override=ver_tag)
+                check(label, 'INTEGRITY_FAILURE', launches=0, message=message)
             for label, body in (
                     ('sidecar digest', f"{'0' * 64}  {asset['name']}\n".encode()),
                     ('sidecar filename', f'{sha}  wrong-name\n'.encode()),

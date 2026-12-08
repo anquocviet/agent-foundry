@@ -693,4 +693,20 @@ mod tests {
             "INPUT_LIMIT_EXCEEDED"
         );
     }
+    #[test]
+    fn snapshot_validates_control_digest_coupling_and_path_uniqueness() {
+        let mut s = session().frozen;
+        s.validate().unwrap();
+        s.config_digest = Some("f".repeat(64));
+        assert!(s.validate().is_err());
+        s.config_digest = None;
+        s.entries[0].presence = Presence::Absent;
+        assert!(s.validate().is_ok());
+        let mut dup = s.clone();
+        dup.entries.push(SnapshotEntry {
+            path: RelativePath::new("agents.md").unwrap(),
+            presence: Presence::Absent,
+        });
+        assert!(dup.validate().is_err());
+    }
 }

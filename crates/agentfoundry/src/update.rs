@@ -61,7 +61,7 @@ pub fn prepare(root: &Path) -> Result<Plan> {
     {
         return Err(Failure::new(
             "MISSING_CAPABILITY",
-            "offline embedded update requires exact installed build identity; verified release candidate handoff is not implemented",
+            "offline embedded update requires exact installed build identity; omit --offline to perform a verified cross-release update",
         ));
     }
     let binary_path = crate::binary_path();

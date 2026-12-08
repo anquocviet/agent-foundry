@@ -120,8 +120,102 @@ pub fn root_identity(root: &Path) -> Result<Option<String>> {
         use std::os::unix::fs::MetadataExt;
         format!("{}:{}:{identity}", metadata.dev(), metadata.ino())
     };
-    // ponytail: non-Unix identity is path-only; add native file IDs with the Windows adapter.
+    #[cfg(windows)]
+    let identity = windows_root_identity(root, &identity)?;
     Ok(Some(identity))
+}
+
+#[cfg(windows)]
+fn windows_root_identity(root: &Path, canonical: &str) -> Result<String> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ByHandleFileInformation {
+        dw_file_attributes: u32,
+        ft_creation_time: [u32; 2],
+        ft_last_access_time: [u32; 2],
+        ft_last_write_time: [u32; 2],
+        dw_volume_serial_number: u32,
+        n_file_size_high: u32,
+        n_file_size_low: u32,
+        n_number_of_links: u32,
+        n_file_index_high: u32,
+        n_file_index_low: u32,
+    }
+
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_WRITE: u32 = 0x2;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+    unsafe extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *mut core::ffi::c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: isize,
+        ) -> isize;
+        fn GetFileInformationByHandle(
+            h_file: isize,
+            lp_file_information: *mut ByHandleFileInformation,
+        ) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    struct HandleGuard(isize);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 && self.0 != INVALID_HANDLE_VALUE {
+                unsafe {
+                    let _ = CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    let wide: Vec<u16> = root
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            core::ptr::null_mut(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            0,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let _guard = HandleGuard(handle);
+    let mut info = ByHandleFileInformation::default();
+    let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    if info.dw_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || info.dw_file_attributes & FILE_ATTRIBUTE_DIRECTORY == 0
+    {
+        return Err(Failure::new("UNSAFE_PATH", "root must be a directory"));
+    }
+    Ok(format!(
+        "{:x}:{:x}:{:x}:{canonical}",
+        info.dw_volume_serial_number, info.n_file_index_high, info.n_file_index_low
+    ))
 }
 
 pub fn snapshot(

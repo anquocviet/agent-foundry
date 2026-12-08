@@ -191,6 +191,22 @@ mod tests {
             assert!(RelativePath::new(p).is_err(), "{p}");
         }
         assert!(RelativePath::new("docs/đường dẫn.md").is_ok());
+        assert!(RelativePath::new("dir with spaces/Tiếng Việt/日本語.md").is_ok());
+    }
+    #[test]
+    fn marker_preserves_crlf_unicode_and_no_final_lf_containers() {
+        let old = "Tiêu đề Tiếng Việt — 日本語\r\n<!-- AGENTFOUNDRY:BEGIN -->old<!-- AGENTFOUNDRY:END -->\r\nCuối không LF".as_bytes();
+        let block = b"<!-- AGENTFOUNDRY:BEGIN -->new\nbody<!-- AGENTFOUNDRY:END -->\n";
+        let patched = patch_block(old, block, "AGENTFOUNDRY").unwrap();
+        let expected = "Tiêu đề Tiếng Việt — 日本語\r\n<!-- AGENTFOUNDRY:BEGIN -->new\nbody<!-- AGENTFOUNDRY:END -->\r\nCuối không LF".as_bytes();
+        assert_eq!(patched, expected);
+
+        let no_lf_prefix = "Prefix without trailing newline".as_bytes();
+        let appended = patch_block(no_lf_prefix, block, "AGENTFOUNDRY").unwrap();
+        assert_eq!(
+            appended,
+            b"Prefix without trailing newline\n<!-- AGENTFOUNDRY:BEGIN -->new\nbody<!-- AGENTFOUNDRY:END -->\n"
+        );
     }
     #[test]
     fn marker_preserves_outer_bytes() {

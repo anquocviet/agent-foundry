@@ -134,7 +134,7 @@ pub fn run(a: &Args) -> Result<(serde_json::Value, Vec<String>, String)> {
     }
     if a.command == "help" {
         return Ok((
-            serde_json::json!({"usage":"agentfoundry inspect|install|update|status|doctor|recover|migrate harness --directory PATH [--json]","status":"--check-updates: explicitly observe pinned GitHub release metadata without installing", "install":"--dry-run --merge|--override --refresh-agent-shim --claude --with-engineering-wisdom --plan-out OUTSIDE_TARGET --apply-plan FILE","update":"--offline [--dry-run] [--plan-out OUTSIDE_TARGET | --apply-plan FILE]: validate exact installed embedded build and preserve local edits; cross-release upgrade unavailable","migration":"migrate harness: read-only inventory by default; --dry-run previews; --apply explicitly migrates; --plan-out requires --dry-run; --apply-plan reauthorizes frozen outputs","mutation":"install/update/recover/migration apply use journaled transactions; inspect/status/doctor/migration inventory offline read-only","exits":{"0":"OK","1":"IO_ERROR","2":"INVALID_ARGUMENT","3":"CONFLICT_PENDING","4":"WORKSPACE_DRIFT","5":"UNSAFE_PATH/INVALID_STATE/INTEGRITY_FAILURE","6":"MISSING_CAPABILITY","7":"RELEASE_UNAVAILABLE","8":"RECOVERY_REQUIRED/BLOCKED","9":"LOCK_BUSY"},"recovery":"docs/recovery.md","development_limits":"cross-release update/conflict sessions/self-update/release bootstrap not implemented"}),
+            serde_json::json!({"usage":"agentfoundry inspect|install|update|status|doctor|recover|migrate harness --directory PATH [--json]","status":"--check-updates: explicitly observe pinned GitHub release metadata without installing", "install":"--dry-run --merge|--override --refresh-agent-shim --claude --with-engineering-wisdom --plan-out OUTSIDE_TARGET --apply-plan FILE","update":"[--dry-run] (online cross-release update) | --continue [--dry-run] | --abort | --offline [--dry-run] [--plan-out OUTSIDE_TARGET | --apply-plan FILE]","migration":"migrate harness: read-only inventory by default; --dry-run previews; --apply explicitly migrates; --plan-out requires --dry-run; --apply-plan reauthorizes frozen outputs","mutation":"install/update/recover/migration apply use journaled transactions; inspect/status/doctor/migration inventory offline read-only","exits":{"0":"OK","1":"IO_ERROR","2":"INVALID_ARGUMENT","3":"CONFLICT_PENDING","4":"WORKSPACE_DRIFT","5":"UNSAFE_PATH/INVALID_STATE/INTEGRITY_FAILURE","6":"MISSING_CAPABILITY","7":"RELEASE_UNAVAILABLE","8":"RECOVERY_REQUIRED/BLOCKED","9":"LOCK_BUSY"},"recovery":"docs/recovery.md","limitations":"docs/recovery.md and docs/release-readiness-review.md"}),
             vec![],
             "none".into(),
         ));
@@ -276,7 +276,7 @@ pub fn run(a: &Args) -> Result<(serde_json::Value, Vec<String>, String)> {
                     crate::application::apply(&root, &plan)?;
                 }
                 return Ok((
-                    serde_json::json!({"changes":changes,"payload_digest":plan.payload_digest,"plan_id":plan_id,"development_distribution":true,"no_op":!changed}),
+                    serde_json::json!({"changes":changes,"payload_digest":plan.payload_digest,"plan_id":plan_id,"development_distribution":env!("AF_DISTRIBUTION") != "stable","no_op":!changed}),
                     warnings,
                     if !a.dry && changed { "applied" } else { "none" }.into(),
                 ));
@@ -527,5 +527,38 @@ pub fn exit(code: &str) -> i32 {
         "RECOVERY_REQUIRED" | "RECOVERY_BLOCKED" => 8,
         "LOCK_BUSY" => 9,
         _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    fn strs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).into()).collect()
+    }
+
+    #[test]
+    fn parse_rejects_conflicting_flags_and_accepts_valid_combinations() {
+        for invalid in [
+            &["install", "--merge", "--override"][..],
+            &["install", "--plan-out", "/tmp/p.json"][..],
+            &["install", "--apply-plan", "/tmp/p.json", "--claude"][..],
+            &["install", "--apply"][..],
+            &["migrate", "harness", "--apply", "--dry-run"][..],
+            &["status", "--check-updates", "--offline"][..],
+            &["doctor", "--check-updates"][..],
+            &["update", "--continue", "--abort"][..],
+            &["update", "--abort", "--dry-run"][..],
+            &["update", "--continue", "--merge"][..],
+        ] {
+            let err = parse(&strs(invalid)).err().expect("expected parse error");
+            assert_eq!(err.code, "INVALID_ARGUMENT", "{invalid:?}");
+        }
+
+        let cont_dry = parse(&strs(&["update", "--continue", "--dry-run", "--json"])).unwrap();
+        assert!(cont_dry.resume && cont_dry.dry && cont_dry.json);
+        let check = parse(&strs(&["status", "--check-updates", "--json"])).unwrap();
+        assert!(check.check_updates && check.json);
     }
 }

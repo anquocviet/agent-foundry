@@ -383,11 +383,21 @@ function Verify-CandidateBinary([string]$binaryPath, $metadata) {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
+    $psi.EnvironmentVariables.Remove("AF_WORKER")
+    $psi.EnvironmentVariables.Remove("AF_SELECTED_BINARY")
+    $psi.EnvironmentVariables["AF_INVOCATION_DEPTH"] = "1"
+    $psi.EnvironmentVariables["AF_NO_RECURSIVE"] = "1"
 
     $proc = [System.Diagnostics.Process]::Start($psi)
-    $stdout = $proc.StandardOutput.ReadToEnd()
-    $stderr = $proc.StandardError.ReadToEnd()
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit(30000)) {
+        try { $proc.Kill() } catch {}
+        throw "candidate binary --version --json probe timed out"
+    }
     $proc.WaitForExit()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
 
     if ($proc.ExitCode -ne 0) {
         throw "candidate binary --version --json probe failed with exit code $($proc.ExitCode): $stderr"

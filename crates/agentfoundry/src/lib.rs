@@ -412,9 +412,9 @@ pub fn diagnostics(root: &Path, doctor: bool) -> Result<serde_json::Value> {
     let selected = config::Config::parse(&config_bytes)?;
     let mut checks = Vec::new();
     if doctor {
-        for (capability, programs) in [
-            ("git", &["git"][..]),
-            ("python", &["python3", "python"][..]),
+        for (capability, programs, minimum_label) in [
+            ("git", &["git"][..], "2.0.0"),
+            ("python", &["python3", "python"][..], "3.10.0"),
         ] {
             let mut observation = None;
             for program in programs {
@@ -434,9 +434,12 @@ pub fn diagnostics(root: &Path, doctor: bool) -> Result<serde_json::Value> {
                         } else {
                             output.stdout
                         };
-                        observation = Some(
-                            serde_json::json!({"capability":capability,"result":"Unknown","observed_version":String::from_utf8_lossy(&bytes).trim(),"reason":"executable responds to version probe; minimum-version and workflow capability not yet verified"}),
-                        );
+                        let raw_version = String::from_utf8_lossy(&bytes).trim().to_owned();
+                        observation = Some(classify_tool_version(
+                            capability,
+                            &raw_version,
+                            minimum_label,
+                        ));
                         break;
                     }
                     Err(error) if error.code == "MISSING_CAPABILITY" => continue,
@@ -509,8 +512,13 @@ pub fn diagnostics(root: &Path, doctor: bool) -> Result<serde_json::Value> {
     let entrypoint_integrated = s.entries.iter().any(|entry| {
         entry.target == "AGENTS.md" && entry.ownership == models::Ownership::ManagedBlock
     });
+    let platform_verification = if env!("AF_DISTRIBUTION") == "stable" {
+        "five-platform-verified"
+    } else {
+        "development-build"
+    };
     Ok(
-        serde_json::json!({"installed":true,"version":s.version,"source":s.source,"payload_digest":s.payload_digest,"generation":s.generation,"adapters":selected.adapters,"addons":selected.addons,"checks":checks,"running_executable":{"version":env!("CARGO_PKG_VERSION"),"source":env!("AF_SOURCE_ID"),"payload_digest":PAYLOAD_DIGEST},"local_modifications":local,"missing_paths":missing,"binary_identity_valid":binary_ok,"binary_executable":binary_executable,"entrypoint_integrated":entrypoint_integrated,"warnings":if entrypoint_integrated {vec![]} else {vec!["ENTRYPOINT_NOT_INTEGRATED: use install --refresh-agent-shim"]},"latest":"Unknown","platform_verification":"Linux development only"}),
+        serde_json::json!({"installed":true,"version":s.version,"source":s.source,"payload_digest":s.payload_digest,"generation":s.generation,"adapters":selected.adapters,"addons":selected.addons,"checks":checks,"running_executable":{"version":env!("CARGO_PKG_VERSION"),"source":env!("AF_SOURCE_ID"),"payload_digest":PAYLOAD_DIGEST},"local_modifications":local,"missing_paths":missing,"binary_identity_valid":binary_ok,"binary_executable":binary_executable,"entrypoint_integrated":entrypoint_integrated,"warnings":if entrypoint_integrated {vec![]} else {vec!["ENTRYPOINT_NOT_INTEGRATED: use install --refresh-agent-shim"]},"latest":"Unknown","platform_verification":platform_verification}),
     ).map(|mut report: serde_json::Value| {
         report["resolution_pending"] = serde_json::json!(resolution.is_some());
         report["session"] = serde_json::json!(resolution);
@@ -555,4 +563,114 @@ pub fn inspect(root: &Path) -> Result<serde_json::Value> {
     Ok(
         serde_json::json!({"sources":sources,"business_policy":"Unknown","commands_executed":false,"network":false}),
     )
+}
+
+fn parse_semver_prefix(raw: &str, prefix: &str) -> Option<(u64, u64, u64)> {
+    let rest = raw.trim().strip_prefix(prefix)?.trim_start();
+    let token = rest.split_whitespace().next()?;
+    let mut parts = token.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor_str: String = parts
+        .next()?
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if minor_str.is_empty() {
+        return None;
+    }
+    let minor = minor_str.parse::<u64>().ok()?;
+    let patch = parts
+        .next()
+        .and_then(|segment| {
+            let digits: String = segment.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.is_empty() {
+                None
+            } else {
+                digits.parse::<u64>().ok()
+            }
+        })
+        .unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn classify_tool_version(
+    capability: &str,
+    observed: &str,
+    minimum_label: &str,
+) -> serde_json::Value {
+    let (prefix, minimum) = match capability {
+        "git" => ("git version", (2, 0, 0)),
+        "python" => ("Python", (3, 10, 0)),
+        _ => {
+            return serde_json::json!({
+                "capability": capability,
+                "result": "Unknown",
+                "observed_version": observed,
+                "reason": "unsupported capability probe"
+            });
+        }
+    };
+    match parse_semver_prefix(observed, prefix) {
+        Some(version) if version >= minimum => serde_json::json!({
+            "capability": capability,
+            "result": "Observed",
+            "observed_version": observed,
+            "minimum_version": minimum_label,
+            "reason": "executable satisfies minimum version requirement"
+        }),
+        Some(_) => serde_json::json!({
+            "capability": capability,
+            "result": "Unsupported",
+            "observed_version": observed,
+            "minimum_version": minimum_label,
+            "reason": "observed version is below minimum supported version; offline maintenance remains available"
+        }),
+        None => serde_json::json!({
+            "capability": capability,
+            "result": "Unknown",
+            "observed_version": observed,
+            "reason": "executable version string could not be parsed"
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_tool_version, parse_semver_prefix};
+
+    #[test]
+    fn doctor_parses_and_classifies_git_and_python_versions() {
+        assert_eq!(
+            parse_semver_prefix("git version 2.45.2.windows.1", "git version"),
+            Some((2, 45, 2))
+        );
+        assert_eq!(
+            parse_semver_prefix("git version 2.39.5 (Apple Git-154)", "git version"),
+            Some((2, 39, 5))
+        );
+        assert_eq!(
+            parse_semver_prefix("Python 3.10", "Python"),
+            Some((3, 10, 0))
+        );
+        assert_eq!(
+            parse_semver_prefix("Python 3.14.4", "Python"),
+            Some((3, 14, 4))
+        );
+
+        let git_ok = classify_tool_version("git", "git version 2.45.2.windows.1", "2.0.0");
+        assert_eq!(git_ok["result"], "Observed");
+        assert_eq!(git_ok["minimum_version"], "2.0.0");
+
+        let git_old = classify_tool_version("git", "git version 1.9.5", "2.0.0");
+        assert_eq!(git_old["result"], "Unsupported");
+
+        let py_ok = classify_tool_version("python", "Python 3.12.1", "3.10.0");
+        assert_eq!(py_ok["result"], "Observed");
+
+        let py_old = classify_tool_version("python", "Python 3.9.18", "3.10.0");
+        assert_eq!(py_old["result"], "Unsupported");
+
+        let unknown = classify_tool_version("python", "custom-wrapper 1.0", "3.10.0");
+        assert_eq!(unknown["result"], "Unknown");
+    }
 }

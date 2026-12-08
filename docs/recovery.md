@@ -1,6 +1,6 @@
-# Development recovery guide
+# Transaction Recovery Guide
 
-Do not delete `.agentfoundry/runtime/transaction.json` or `.agentfoundry/backups/` to bypass an error. Backups contain private consumer bytes; keep them local. There is no automatic retention cleanup.
+Do not delete `.agentfoundry/runtime/transaction.json`, `.agentfoundry/runtime/activation.json`, or `.agentfoundry/backups/` to bypass an error. Backups contain private consumer bytes; keep them local. There is no automatic retention cleanup.
 
 Saved install plans also contain private preimages. Unix plan outputs are created exclusively with mode `0600`; keep them outside the consumer and do not commit or upload them. Preview rejects a serialized plan above the 16 MiB reader limit before creating its output. Windows ACL confidentiality remains subject to the host directory policy and native verification gate.
 
@@ -15,7 +15,7 @@ Install enters the recovery gate before decoding the installed manifest. Status/
 
 An online update that first rolls back an interrupted transaction reports `mutation: rolled_back` if a subsequent release lookup fails; the error does not imply that the workspace was untouched.
 
-Saved plans require an explicit nullable root identity: null authorizes an absent target only. Existing Unix roots bind canonical path plus device/inode; byte-identical replacement directories fail with WORKSPACE_DRIFT before lock creation. Apply binds a newly created root before persisting the journal; recovery rejects a different root with RECOVERY_BLOCKED before reading backups. Old development plans/journals without this field are rejected, not silently upgraded. Preserve interrupted roots and their evidence; copying a journal to another directory does not authorize recovery there. Non-Unix identity remains canonical-path-only pending native file-ID support.
+Saved plans require an explicit nullable root identity: null authorizes an absent target only. Existing Unix roots bind canonical path plus device/inode (`dev:ino:path`); existing Windows roots bind Win32 `BY_HANDLE_FILE_INFORMATION` (`volume:index_high:index_low:path`). Byte-identical replacement directories fail with `WORKSPACE_DRIFT` before lock creation. Apply binds a newly created root before persisting the journal; recovery rejects a different root with `RECOVERY_BLOCKED` before reading backups. Old development plans/journals without this field are rejected, not silently upgraded. Preserve interrupted roots and their evidence; copying a journal to another directory does not authorize recovery there.
 
 Saved install, migration and offline update plans now require an explicit nullable `snapshot`. Existing roots freeze the exact operation input set plus config/manifest, including generation, presence, hashes and ordinary modes; null is reserved for an absent fresh-install root. Apply rejects omitted, extra or duplicate frozen paths and snapshot/preimage inconsistencies, then rechecks the snapshot under the operation lock. Recovery intentionally validates transaction pre/post-images rather than the pre-apply snapshot, since interrupted writes have already changed it.
 
@@ -31,7 +31,7 @@ After restoring all rollback preimages, recovery publishes `Recovered` before re
 
 Preserve-only operations are revalidated but never replaced during rollback. Unchanged consumer files retain their inode and filesystem metadata rather than being rewritten merely because their before/after bytes match.
 
-## Development limitations — release blockers
+## Documented limitations & operational ceilings
 
 - Saved install and offline update plans carry inline hexadecimal byte images and are bounded at 16 MiB. Transaction journals/backups use separately verified content-addressed images; control JSON stays bounded. Large saved-plan external staging remains required.
 - Locking is cooperative; editors do not participate. Path-chain checks and immediate preimage checks do not eliminate every symlink-swap/check-rename race. No attacker sandbox claim.

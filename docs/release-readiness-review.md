@@ -1,7 +1,7 @@
 # AF-018 Release Readiness Review
 
-> **Status**: Drafted for owner review (`main` baseline `85acabe`, development build `0.1.1`).
-> **Release claim**: **Not v1 / not authorized for publication.** Per ADR-012 and `docs/implementation-status.md`, no release tag, draft, or publication is authorized without explicit owner sign-off on the checklist below.
+> **Status**: Production-readiness technical work completed locally on Linux x64 (`main` + working changes on development build `0.1.1`); awaiting push for 5-host GitHub Actions CI verification and owner sign-off.
+> **Release claim**: **Not tagged or published as v1.0.0.** Per ADR-012 and `docs/implementation-status.md`, no release tag, draft, or publication is authorized without 5-host CI verification of the final commit and explicit owner sign-off on the checklist below.
 
 ---
 
@@ -35,9 +35,12 @@ The core AgentFoundry implementation, five-platform native CI verification, boot
 - **Strict Rust DTO wire alignment**:
   - Control DTOs (`Distribution`, `Entry`, `InstallationState`, `WorkspaceSnapshot`, `SnapshotEntry`, `Journal`, `StoredPlan`, `Plan`, `ReleaseMetadata`, `ReleaseAsset`, `activation::Record`, `session::Session`, `session::Conflict`, `update::CandidateIdentity`) enforce `#[serde(deny_unknown_fields)]` and explicit required nullable fields (`root_identity`, `snapshot`, `config_digest`, `state_digest`, `release`).
   - `activation::load_record` and `session::load` validate non-empty `target.version` and `target.source` before reading backup or plan objects.
-- **Remaining architectural differences / documented design boundaries**:
-  - **ADR-002 test style**: Business workflows (`application`, `update`, `session`, `activation`, `migration`, `release_client`) are primarily verified against real filesystem/Git/HTTP loopback adapters in Rust integration tests and Python acceptance suites rather than an exhaustive in-memory fake-port unit test suite.
-  - **Root identity on Windows**: Unix binds `dev:ino:canonical_path`; Windows binds canonical path (`\\?\...`) rather than Win32 `BY_HANDLE_FILE_INFORMATION` file IDs (`docs/recovery.md`).
+- **Release-mode metadata & capability probes**: `install` (`development_distribution`) and `status` (`platform_verification`) now bind directly to `AF_DISTRIBUTION`; `help` and `update` reflect online cross-release capability; `doctor` validates minimum supported tool versions (`git >= 2.0.0` -> `Observed`/`Unsupported`/`Unknown`, `python >= 3.10.0` -> `Observed`/`Unsupported`/`Unknown`) without failing offline maintenance.
+- **Bootstrap & negative release gates**: `scripts/install.sh` and `scripts/install.ps1` harden malformed JSON errors, recursion-guard environment scrubbing, and async candidate-probe timeouts; `tests/acceptance/release_negative.py` now validates 33 scenarios including `T-043` downgrade/same-version identity rejection, `command-result.json` envelope validation, and a compiled `rustc` Windows probe path wired into all 5 hosts in `.github/workflows/ci.yml`.
+- **Standalone activation & onboarding pilot**: `tests/acceptance/clean_activation.py` exercises the standalone binary-failure matrix (foreign bytes, `0o644` non-executable mode, tampered/missing retained candidate, interrupted repair crash) across all 5 CI hosts; `tests/acceptance/onboarding_pilot.py` and consumer/security/contributor docs (`docs/quickstart.md`, `docs/compatibility.md`, `SECURITY.md`, `CONTRIBUTING.md`, updated `README.md`) complete `AF-017`.
+- **Remaining architectural boundaries**:
+  - **ADR-002 test style**: Business workflows (`application`, `update`, `session`, `activation`, `migration`, `release_client`) are primarily verified against real filesystem/Git/HTTP loopback adapters in Rust integration tests and Python acceptance suites alongside pure policy/model unit tests (`domain`, `models`, `release`, `interface`, `lib`).
+  - **Root identity**: Unix binds `dev:ino:canonical_path`; Windows binds Win32 `BY_HANDLE_FILE_INFORMATION` (`volume:index_high:index_low:canonical_path`, awaiting remote Windows CI run).
 
 ---
 
@@ -71,20 +74,18 @@ Every item below is a documented ceiling (see `docs/implementation-status.md` an
 1. **Crash & OS durability ceiling**: Process-exit checkpoints (`exit 86`) and modeled recovery are proven; power-loss durability (`fsync` hardware guarantees), arbitrary external `SIGKILL`, POSIX ACLs/special bits, Windows ADS/ACL inheritance, and directory preimages are not claimed.
 2. **Cooperative concurrency & symlink isolation**: File locking (`fs2`) is cooperative; an uncooperative concurrent writer or TOCTOU symlink-swap between check and write is outside the guarantee.
 3. **Saved-plan size limit**: `--plan-out` / `--apply-plan` are inline JSON bounded at 16 MiB (external large-plan storage is not implemented).
-4. **Windows self-replacement & root identity**: Production Windows activation uses Rust `fs::rename` via the external `scripts/agentfoundry.ps1` worker launcher (real Win32 sharing-denial rollback and retry are verified). Constructed `ReplaceFileW` 1175/1176/1177 layouts pass recovery tests, whereas OS-induced 1176/1177 outcomes and native Win32 file-ID root bindings are not implemented.
+4. **Windows self-replacement & root identity**: Production Windows activation uses Rust `fs::rename` via the external `scripts/agentfoundry.ps1` worker launcher (real Win32 sharing-denial rollback and retry are verified). Constructed `ReplaceFileW` 1175/1176/1177 layouts pass recovery tests, whereas OS-induced 1176/1177 outcomes are not claimed. Win32 `BY_HANDLE_FILE_INFORMATION` root binding is implemented in `infrastructure.rs` and awaits remote Windows CI verification.
 5. **Release provenance & GitHub API limits**:
    - Release verification checks HTTPS origin pinning, exact 11-asset inventory, SHA-256 sidecars, and candidate identity probes (`--version --json`, `distribution --json`); checksums share origin with GitHub Releases (consistency/integrity check, not independent cryptographic signing).
    - GitHub Releases promotion (`T-058`) requires freezing other tag/release writers because GitHub provides no cross-call compare-and-swap.
-   - `release_negative.py` (31 scenarios) runs across all 4 POSIX hosts over loopback HTTP; a compiled Windows negative probe executable and live-endpoint negative/pointer-transition timing remain unverified.
-6. **Onboarding pilot (`AF-017`) & audit determinism (`T-054`)**: Independent audit workflows (`full`/`patch`/`reissue`) pass on authenticated synthetic fixtures; real-world brownfield repository onboarding pilot with baseline/rerun (`AF-017`) and deterministic LLM compliance are not claimed.
+   - `release_negative.py` (33 scenarios) runs locally on Linux x64 and is wired across all 5 hosts in `.github/workflows/ci.yml` (including a compiled `rustc` probe path on Windows x64, awaiting remote Windows CI run); live-endpoint negative provenance and pointer-transition timing remain unverified.
+6. **Onboarding pilot (`AF-017`) & audit determinism (`T-054`)**: Independent audit workflows (`full`/`patch`/`reissue`) pass on authenticated synthetic fixtures and `tests/acceptance/onboarding_pilot.py` verifies brownfield onboarding + baseline/rerun cycles locally; deterministic LLM compliance on arbitrary external repositories is not claimed.
 
 ---
 
 ## 5. Owner Sign-Off & Publication Authorization Checklist
 
-- [ ] **Limitations accepted**: Owner accepts the documented ceilings in §4 for the target release, or specifies which items must be closed first.
+- [ ] **Remote 5-host CI green on release commit**: Push changes and verify all 5 hosted native jobs (`Linux x64`, `Linux arm64`, `macOS x64`, `macOS arm64`, `Windows x64`) pass `.github/workflows/ci.yml`.
+- [ ] **Limitations accepted**: Owner accepts the documented ceilings in §4 for the target release.
 - [ ] **Licenses & notices confirmed**: Owner confirms `LICENSE`, `THIRD_PARTY_NOTICES.md` (including embedded payload notice), and dependency license inventory (§3).
-- [ ] **Release target & publication authorized**: Owner explicitly authorizes whether to:
-  - keep as development build (no release),
-  - cut another pre-v1 verification tag (e.g., `v0.1.2`) via `stable-candidate.yml` → `draft-release.yml` → `promote-release.py`, or
-  - promote to `v1.0.0` (requires updating `Cargo.toml` / `Cargo.lock` version and explicit tag approval per ADR-012).
+- [ ] **Release target & publication authorized**: Owner explicitly authorizes promoting to `v1.0.0` (update `crates/agentfoundry/Cargo.toml` & `Cargo.lock` to `1.0.0`, tag `v1.0.0`, and run `stable-candidate.yml` → `draft-release.yml` → `promote-release.py`).

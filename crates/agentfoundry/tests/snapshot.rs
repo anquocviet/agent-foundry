@@ -160,3 +160,61 @@ fn frozen_inputs_detect_preserved_file_absence_config_and_mode_drift() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn crlf_unicode_space_path_and_no_final_lf_preserve_outer_bytes() {
+    let base = std::env::temp_dir().join(format!(
+        "agentfoundry-unicode space-{}",
+        agentfoundry::unique_id()
+    ));
+    let root = base.join("dự án tiếng việt");
+    std::fs::create_dir_all(&root).unwrap();
+    let prefix = "Quy tắc nội bộ\r\nTiếng Việt + 日本語\r\n";
+    let suffix = "\r\nGhi chú cuối file không có LF";
+    let initial =
+        format!("{prefix}<!-- AGENTFOUNDRY:BEGIN -->stale<!-- AGENTFOUNDRY:END -->{suffix}");
+    std::fs::write(root.join("AGENTS.md"), initial.as_bytes()).unwrap();
+
+    let (plan, _) = agentfoundry::install_plan(
+        &root,
+        &agentfoundry::interface::Args {
+            command: "install".into(),
+            merge: true,
+            refresh: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    agentfoundry::application::verify(&plan, &root).unwrap();
+    agentfoundry::application::apply(&root, &plan).unwrap();
+
+    let updated = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    assert!(updated.starts_with(prefix), "prefix altered: {updated:?}");
+    assert!(updated.ends_with(suffix), "suffix altered: {updated:?}");
+    assert_eq!(updated.matches("<!-- AGENTFOUNDRY:BEGIN -->").count(), 1);
+    assert_eq!(updated.matches("<!-- AGENTFOUNDRY:END -->").count(), 1);
+
+    let (noop_plan, _) = agentfoundry::install_plan(
+        &root,
+        &agentfoundry::interface::Args {
+            command: "install".into(),
+            merge: true,
+            refresh: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(noop_plan.operations.iter().all(|op| op.before == op.after));
+
+    let frozen = noop_plan.snapshot.clone().unwrap();
+    agentfoundry::infrastructure::verify_snapshot(&root, &frozen).unwrap();
+    std::fs::write(root.join("AGENTS.md"), format!("{updated}!")).unwrap();
+    assert_eq!(
+        agentfoundry::infrastructure::verify_snapshot(&root, &frozen)
+            .unwrap_err()
+            .code,
+        "WORKSPACE_DRIFT"
+    );
+
+    std::fs::remove_dir_all(base).unwrap();
+}

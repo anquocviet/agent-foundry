@@ -98,7 +98,7 @@ detect_platform() {
             esac
             ;;
         *)
-            echo "MISSING_CAPABILITY: unsupported operating system '$os'; use agentfoundry.ps1 on Windows" >&2
+            echo "MISSING_CAPABILITY: unsupported operating system '$os'; use scripts/install.ps1 on Windows" >&2
             exit "$EXIT_MISSING_CAPABILITY"
             ;;
     esac
@@ -339,8 +339,11 @@ main() {
 
     # 2. Validate API Release DTO
     local tag_name
-    tag_name="$(jq -r '.tag_name // empty' "$release_json")"
-    if ! jq -e '.draft == false and .prerelease == false and (.assets | type == "array")' "$release_json" >/dev/null; then
+    if ! tag_name="$(jq -r '.tag_name // empty' "$release_json" 2>/dev/null)"; then
+        echo "INTEGRITY_FAILURE: malformed GitHub release JSON" >&2
+        exit "$EXIT_INTEGRITY_FAILURE"
+    fi
+    if ! jq -e '.draft == false and .prerelease == false and (.assets | type == "array")' "$release_json" >/dev/null 2>&1; then
         echo "RELEASE_UNAVAILABLE: invalid, draft or prerelease release" >&2
         exit "$EXIT_RELEASE_UNAVAILABLE"
     fi
@@ -373,7 +376,7 @@ main() {
 
     # 4. Validate Release Metadata Schema & Values (schemas/release.json & release.rs)
     local meta_valid
-    meta_valid="$(jq -r --arg tag "$tag_name" '
+    if ! meta_valid="$(jq -r --arg tag "$tag_name" '
         (
             .schema == "agentfoundry.release/v1" and
             (.version | test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")) and
@@ -387,7 +390,10 @@ main() {
             (.assets | type == "array") and
             (.assets | length == 5)
         )
-    ' "$metadata_json")"
+    ' "$metadata_json" 2>/dev/null)"; then
+        echo "INTEGRITY_FAILURE: malformed release metadata JSON" >&2
+        exit "$EXIT_INTEGRITY_FAILURE"
+    fi
 
     if [ "$meta_valid" != "true" ]; then
         echo "INTEGRITY_FAILURE: release metadata schema or identity verification failed" >&2

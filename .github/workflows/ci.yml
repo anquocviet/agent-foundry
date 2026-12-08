@@ -228,6 +228,20 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python tests/acceptance/lock.py ${{ matrix.binary }}
 
+      - name: Acceptance smoke - package_stable.py
+        run: python -B tests/acceptance/package_stable.py
+
+      - name: Acceptance smoke - release_promotion.py
+        run: python -B tests/acceptance/release_promotion.py
+
+      - name: Acceptance smoke - promote_release.py
+        run: python -B tests/acceptance/promote_release.py
+
+      - name: Acceptance smoke - onboarding_pilot.py
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python -B tests/acceptance/onboarding_pilot.py ${{ matrix.binary }}
+
       - name: Acceptance smoke - workflow_examples.py
         run: python -B tests/acceptance/workflow_examples.py
 
@@ -251,6 +265,44 @@ jobs:
           git -C "$upstream" cat-file -e e765792b635b4d5e3e5fc0578f82f9ca5dea2681^{commit}
           python -B tests/acceptance/migration.py '${{ matrix.binary }}' "$upstream" '${{ matrix.fault_binary }}'
 
+      - name: Native clean activation repair and session candidate checks
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/session-candidate"
+          rm -rf "$candidate"
+          python - "$candidate" <<'PY'
+          import hashlib, json, shutil, sys
+          from pathlib import Path
+
+          candidate = Path(sys.argv[1])
+          shutil.copytree('.', candidate, ignore=shutil.ignore_patterns('.git', 'target', 'dist', 'artifacts'))
+          manifest_path = candidate / 'payload/manifest.json'
+          manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+          changes = {'AGENTS.md': ('## AgentFoundry', '## AgentFoundry upstream'),
+                     'docs/agentfoundry/WORKFLOW.md': ('# Repository Understanding', '# Repository Understanding upstream')}
+          for entry in manifest['entries']:
+              if entry['target'] in changes:
+                  path = candidate / entry['source']
+                  before, after = changes.pop(entry['target'])
+                  content = path.read_text(encoding='utf-8')
+                  assert content.count(before) == 1
+                  content = content.replace(before, after, 1)
+                  path.write_text(content, encoding='utf-8', newline='\n')
+                  entry['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+          assert not changes, changes
+          manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
+          PY
+          cargo build --release --locked --manifest-path "$candidate/Cargo.toml"
+          cand_bin="$candidate/target/release/$(basename '${{ matrix.binary }}')"
+          cargo build --release --locked --features fault-injection --example check-session --target-dir target/fault-injection
+          fault_check="target/fault-injection/release/examples/$(basename '${{ matrix.binary }}')"
+          fault_check_exe="${fault_check/agentfoundry/check-session}"
+          python -B tests/acceptance/clean_activation.py "$fault_check_exe" \
+            "${{ matrix.binary }}" "$cand_bin" "${{ matrix.fault_binary }}"
+
       - name: Native macOS and Linux arm64 conflict-session crash matrix
         if: runner.os == 'macOS' || matrix.target == 'aarch64-unknown-linux-gnu'
         shell: bash
@@ -259,35 +311,9 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --release --locked --example check-session
-          candidate="$RUNNER_TEMP/session-candidate"
-          python - "$candidate" <<'PY'
-          import hashlib, json, shutil, sys
-          from pathlib import Path
-
-          candidate = Path(sys.argv[1])
-          shutil.copytree('.', candidate, ignore=shutil.ignore_patterns('.git', 'target', 'dist'))
-          manifest_path = candidate / 'payload/manifest.json'
-          manifest = json.loads(manifest_path.read_text())
-          changes = {'AGENTS.md': ('## AgentFoundry', '## AgentFoundry upstream'),
-                     'docs/agentfoundry/WORKFLOW.md': ('# Repository Understanding', '# Repository Understanding upstream')}
-          for entry in manifest['entries']:
-              if entry['target'] in changes:
-                  path = candidate / entry['source']
-                  before, after = changes.pop(entry['target'])
-                  content = path.read_text()
-                  assert content.count(before) == 1
-                  content = content.replace(before, after, 1)
-                  path.write_text(content)
-                  entry['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
-          assert not changes, changes
-          manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
-          PY
-          cargo build --release --locked --manifest-path "$candidate/Cargo.toml"
+          cand_bin="$RUNNER_TEMP/session-candidate/target/release/$(basename '${{ matrix.binary }}')"
           python tests/acceptance/session_matrix.py target/release/examples/check-session \
-            "${{ matrix.binary }}" "$candidate/target/release/agentfoundry" "${{ matrix.fault_binary }}"
-          cargo build --release --locked --features fault-injection --example check-session --target-dir target/fault-injection
-          python -B tests/acceptance/clean_activation.py target/fault-injection/release/examples/check-session \
-            "${{ matrix.binary }}" "$candidate/target/release/agentfoundry"
+            "${{ matrix.binary }}" "$cand_bin" "${{ matrix.fault_binary }}"
 
       - name: Acceptance smoke - interactive.py (POSIX)
         if: runner.os != 'Windows'
@@ -295,8 +321,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python tests/acceptance/interactive.py ${{ matrix.binary }}
 
-      - name: Acceptance smoke - release_negative.py (POSIX)
-        if: runner.os != 'Windows'
+      - name: Acceptance smoke - release_negative.py
         env:
           TMPDIR: ${{ runner.temp }}
         run: python -B tests/acceptance/release_negative.py ${{ matrix.fault_binary }}
@@ -317,8 +342,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python -B tests/acceptance/windows_bootstrap_crash.py ${{ matrix.binary }} ${{ matrix.fault_binary }}
 
-      - name: Acceptance smoke - schemas.py (Linux x64)
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
+      - name: Acceptance smoke - schemas.py
         run: python tests/acceptance/schemas.py ${{ matrix.binary }}
 
       - name: Native published tamper, repo-pin and pointer transition (PAR-16/T-044/T-045)
@@ -334,7 +358,7 @@ jobs:
           fixtures="$RUNNER_TEMP/published-fixtures"
           rm -rf "$baseline_src" "$fixtures"
           python - "$baseline_src" <<'PY'
-          import hashlib, json, shutil, sys
+          import hashlib, json, re, shutil, sys
           from pathlib import Path
 
           dst = Path(sys.argv[1])
@@ -342,15 +366,15 @@ jobs:
 
           cargo_toml = dst / 'crates/agentfoundry/Cargo.toml'
           toml_text = cargo_toml.read_text(encoding='utf-8')
-          assert toml_text.count('version = "0.1.1"') == 1
-          cargo_toml.write_text(toml_text.replace('version = "0.1.1"', 'version = "0.0.1"', 1), encoding='utf-8', newline='\n')
+          toml_new, n_toml = re.subn(r'^version = "[^"]+"', 'version = "0.0.1"', toml_text, count=1, flags=re.MULTILINE)
+          assert n_toml == 1, toml_text
+          cargo_toml.write_text(toml_new, encoding='utf-8', newline='\n')
 
           cargo_lock = dst / 'Cargo.lock'
           lock_text = cargo_lock.read_text(encoding='utf-8')
-          old_pkg = 'name = "agentfoundry"\nversion = "0.1.1"'
-          new_pkg = 'name = "agentfoundry"\nversion = "0.0.1"'
-          assert lock_text.count(old_pkg) == 1
-          cargo_lock.write_text(lock_text.replace(old_pkg, new_pkg, 1), encoding='utf-8', newline='\n')
+          lock_new, n_lock = re.subn(r'(name = "agentfoundry"\nversion = )"[^"]+"', r'\g<1>"0.0.1"', lock_text, count=1)
+          assert n_lock == 1
+          cargo_lock.write_text(lock_new, encoding='utf-8', newline='\n')
 
           manifest_path = dst / 'payload/manifest.json'
           manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
