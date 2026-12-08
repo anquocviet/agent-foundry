@@ -200,7 +200,7 @@ def main() -> None:
         runner.write_text(
             'import pathlib, subprocess, sys\n'
             'out = subprocess.check_output([sys.executable, "-I", "-B", "src/app.py", "--profile=prod"], text=True)\n'
-            'pathlib.Path("artifact.txt").write_text(out, encoding="utf-8")\n',
+            'pathlib.Path("artifact.txt").write_text(out, encoding="utf-8", newline="\\n")\n',
             encoding='utf-8',
         )
         fresh_run = subprocess.run([sys.executable, '-I', '-B', str(runner)],
