@@ -124,9 +124,27 @@ with tempfile.TemporaryDirectory() as temp:
             assert not writes
         print(scenario, 'passed')
     # Exercise the real subprocess download boundary, including dishonest size metadata.
-    shim = Path(temp) / 'gh'
-    shim.write_text('#!' + sys.executable + '\nimport sys\nsys.stdout.buffer.write(b"x" * 1000000)\n')
-    shim.chmod(0o755)
+    if sys.platform == 'win32':
+        shim_py = Path(temp) / 'gh_shim.py'
+        shim_py.write_text('import sys\nsys.stdout.buffer.write(b"x" * 1000000)\n', encoding='utf-8')
+        shim_rs = Path(temp) / 'gh.rs'
+        shim_rs.write_text(
+            f'fn main() {{\n'
+            f'    let shim = std::env::current_exe().unwrap().with_file_name("gh_shim.py");\n'
+            f'    let status = std::process::Command::new({json.dumps(sys.executable)})\n'
+            f'        .arg(shim)\n'
+            f'        .args(std::env::args_os().skip(1))\n'
+            f'        .status()\n'
+            f'        .unwrap();\n'
+            f'    std::process::exit(status.code().unwrap_or(1));\n'
+            f'}}\n',
+            encoding='utf-8',
+        )
+        subprocess.run(['rustc', '-O', str(shim_rs), '-o', str(Path(temp) / 'gh.exe')], check=True)
+    else:
+        shim = Path(temp) / 'gh'
+        shim.write_text('#!' + sys.executable + '\nimport sys\nsys.stdout.buffer.write(b"x" * 1000000)\n')
+        shim.chmod(0o755)
     with patch.dict(os.environ, PATH=temp + os.pathsep + os.environ['PATH']):
         with tempfile.TemporaryFile() as output:
             try:

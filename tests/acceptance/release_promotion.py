@@ -28,6 +28,7 @@ Proved properties (non-destructive draft preparation):
     the script issues no delete;
   * no code path invokes a publish command (there is no promotion contract).
 """
+import atexit
 import hashlib
 import json
 import os
@@ -48,6 +49,7 @@ COMMIT = 'a' * 40
 REPO = 'owner/repo'
 
 SHIM = r'''#!/usr/bin/env python3
+import atexit
 import hashlib, json, os, shutil, sys
 from pathlib import Path
 
@@ -312,14 +314,45 @@ def recover_delete(state_dir, tag):
     shutil.rmtree(state_dir / 'assets' / tag, ignore_errors=True)
 
 
+_WIN_GH_EXE_CACHE = None
+
+
+def _win_gh_exe():
+    global _WIN_GH_EXE_CACHE
+    if _WIN_GH_EXE_CACHE is None or not _WIN_GH_EXE_CACHE.exists():
+        cache_dir = Path(tempfile.mkdtemp(prefix='af-gh-shim-'))
+        rs_path = cache_dir / 'gh.rs'
+        exe_path = cache_dir / 'gh.exe'
+        rs_path.write_text(
+            f'fn main() {{\n'
+            f'    let shim = std::env::current_exe().unwrap().with_file_name("gh_shim.py");\n'
+            f'    let status = std::process::Command::new({json.dumps(sys.executable)})\n'
+            f'        .arg(shim)\n'
+            f'        .args(std::env::args_os().skip(1))\n'
+            f'        .status()\n'
+            f'        .unwrap();\n'
+            f'    std::process::exit(status.code().unwrap_or(1));\n'
+            f'}}\n',
+            encoding='utf-8',
+        )
+        subprocess.run(['rustc', '-O', str(rs_path), '-o', str(exe_path)], check=True)
+        atexit.register(shutil.rmtree, cache_dir, True)
+        _WIN_GH_EXE_CACHE = exe_path
+    return _WIN_GH_EXE_CACHE
+
+
 def setup(root):
     state_dir = root / 'state'
     state_dir.mkdir()
     bin_dir = root / 'bin'
     bin_dir.mkdir()
-    shim = bin_dir / 'gh'
-    shim.write_text(SHIM)
-    shim.chmod(0o755)
+    if sys.platform == 'win32':
+        (bin_dir / 'gh_shim.py').write_text(SHIM, encoding='utf-8')
+        shutil.copy2(_win_gh_exe(), bin_dir / 'gh.exe')
+    else:
+        shim = bin_dir / 'gh'
+        shim.write_text(SHIM)
+        shim.chmod(0o755)
     (state_dir / 'calls.jsonl').touch()
     return state_dir, bin_dir
 
