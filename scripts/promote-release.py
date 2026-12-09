@@ -44,11 +44,32 @@ def gh(*args, output=None, size=None):
     return json.loads(result.stdout)
 
 
+def find_release(prefix, tag):
+    """Return the unique release for tag, including drafts.
+
+    GitHub's /releases/tags/{tag} endpoint returns HTTP 404 for drafts, so page
+    through /releases and require an exact unique match on tag_name.
+    """
+    matches = []
+    for page in range(1, 101):
+        items = gh('api', f'{prefix}/releases?per_page=100&page={page}')
+        if not isinstance(items, list):
+            raise ValueError('unexpected releases listing payload')
+        matches.extend(r for r in items if r.get('tag_name') == tag)
+        if len(items) < 100:
+            break
+    else:
+        raise ValueError('release listing exceeded 10000 items')
+    if len(matches) != 1:
+        raise ValueError(f'expected exactly 1 release for {tag}, found {len(matches)}')
+    return matches[0]
+
+
 def verify(repo, tag, commit, directory):
     prefix = f'repos/{repo}'
     if gh('api', f'{prefix}/commits/refs/tags/{tag}')['sha'] != commit:
         raise ValueError('tag does not resolve to approved commit')
-    release = gh('api', f'{prefix}/releases/tags/{tag}')
+    release = find_release(prefix, tag)
     if release['tag_name'] != tag or release['prerelease']:
         raise ValueError('wrong tag or prerelease')
     assets = release['assets']

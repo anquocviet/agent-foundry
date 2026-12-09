@@ -73,6 +73,17 @@ with tempfile.TemporaryDirectory() as temp:
                 return
             output.write(blobs[identifier])
             return
+        if '/releases/tags/' in endpoint:
+            if state['draft']:
+                raise RuntimeError('gh: Not Found (HTTP 404)')
+            return copy.deepcopy(state)
+        if endpoint.split('?', 1)[0].endswith('/releases'):
+            page = 1 if 'page=1' in endpoint else 2
+            if page != 1:
+                return []
+            if fault == 'duplicate-release':
+                return [copy.deepcopy(state), {**copy.deepcopy(state), 'id': state['id'] + 99}]
+            return [copy.deepcopy(state)]
         return copy.deepcopy(state)
 
     def invoke(token=None):
@@ -96,7 +107,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert not writes and state['draft'], 'verification published without approval'
     scenarios = ('wrong-approval', 'download', 'partial-inventory', 'before-publish',
                  'lost-response', 'invalid-response', 'tag-moved', 'identity-changed',
-                 'bytes-changed', 'download-count', 'success')
+                 'bytes-changed', 'duplicate-release', 'download-count', 'success')
     for scenario in scenarios:
         reset()
         fault = scenario
@@ -108,7 +119,7 @@ with tempfile.TemporaryDirectory() as temp:
             invoke('0' * 64 if scenario == 'wrong-approval' else token)
         except (ValueError, RuntimeError, subprocess.CalledProcessError):
             assert scenario in ('wrong-approval', 'download', 'partial-inventory', 'before-publish',
-                                'tag-moved', 'identity-changed', 'bytes-changed'), scenario
+                                'tag-moved', 'identity-changed', 'bytes-changed', 'duplicate-release'), scenario
             assert state['draft'], 'incomplete release became public'
         else:
             assert scenario in ('lost-response', 'invalid-response', 'download-count', 'success'), scenario

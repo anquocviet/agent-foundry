@@ -194,6 +194,14 @@ def cmd_delete(args):
     return 0
 
 
+def format_release(release):
+    return dict(id=release['seq'], tag_name=release['tag_name'],
+                draft=release['draft'], prerelease=release['prerelease'],
+                assets=[dict(id=release['seq'] * 100 + index, name=a['name'],
+                             size=a['size'], updated_at='fixed')
+                        for index, a in enumerate(release['assets'])])
+
+
 def cmd_api(args):
     endpoint = args[0]
     state = load_state()
@@ -217,17 +225,24 @@ def cmd_api(args):
                     die('download interrupted', 130)
                 return
         die('asset not found')
+    base, _, query = endpoint.partition('?')
+    if base.endswith('/releases'):
+        page = 1
+        for param in query.split('&'):
+            if param.startswith('page='):
+                page = int(param.split('=', 1)[1])
+        print(json.dumps([format_release(r) for r in state['releases']] if page == 1 else []))
+        return
     if '/releases/tags/' in endpoint:
         release = find(state, endpoint.rsplit('/', 1)[1])
-    else:
-        release = next((r for r in state['releases'] if str(r['seq']) == endpoint.rsplit('/', 1)[1]), None)
+        if release is None or release['draft']:
+            die('gh: Not Found (HTTP 404)')
+        print(json.dumps(format_release(release)))
+        return
+    release = next((r for r in state['releases'] if str(r['seq']) == endpoint.rsplit('/', 1)[1]), None)
     if release is None:
         die('release not found')
-    print(json.dumps(dict(id=release['seq'], tag_name=release['tag_name'],
-                         draft=release['draft'], prerelease=release['prerelease'],
-                         assets=[dict(id=release['seq'] * 100 + index, name=a['name'],
-                                      size=a['size'], updated_at='fixed')
-                                 for index, a in enumerate(release['assets'])])))
+    print(json.dumps(format_release(release)))
 
 
 def main():
