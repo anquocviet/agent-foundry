@@ -1,7 +1,7 @@
 # AF-018 Release Readiness Review
 
-> **Status**: Authorized for `v1.0.0` release following five-host GitHub Actions CI verification ([CI 48032817324](https://github.com/anquocviet/agent-foundry/actions/runs/48032817324)) and explicit owner sign-off.
-> **Release claim**: Crate version updated to `1.0.0`; release workflow sequence (`tag v1.0.0` → `stable-candidate.yml` → `draft-release.yml` → `scripts/promote-release.py`) authorized after five-host CI verification of the `1.0.0` commit.
+> **Status**: Published **`v1.0.0`** ([GitHub Release](https://github.com/anquocviet/agent-foundry/releases/tag/v1.0.0), release ID `474621643`, commit `e02b6e3bf9fea6afdf57ee03e3b6fdbccdfb854b`) following five-host GitHub Actions CI verification ([CI 48063242141](https://github.com/anquocviet/agent-foundry/actions/runs/48063242141)) and explicit owner sign-off.
+> **Release claim**: Immutable `v1.0.0` stable release published with 11 verified assets (`draft: false`, `prerelease: false`) via `stable-candidate.yml` ([48070692976](https://github.com/anquocviet/agent-foundry/actions/runs/48070692976)) → `draft-release.yml` ([48217579596](https://github.com/anquocviet/agent-foundry/actions/runs/48217579596)) → two-step `scripts/promote-release.py`. Release controller draft-lookup fix landed on `main` in commit `0ee5459655e3e01f7a4879503eb5750a6a29a67c` ([CI 48216040491](https://github.com/anquocviet/agent-foundry/actions/runs/48216040491)).
 
 ---
 
@@ -9,9 +9,9 @@
 
 The core AgentFoundry implementation, five-platform native CI verification, bootstrap installers, conflict-session lifecycle, transaction recovery, Harness migration, evidence tooling, and release promotion pipeline are implemented and verified across all five hosted native platforms (`Linux x64`, `Linux arm64`, `macOS x64`, `macOS arm64`, `Windows x64`).
 
-- **Parity matrix (`docs/parity-matrix.md`)**: **19/23** parity rows are `implemented`; **4/23** remain `in_progress` with explicit scope bounds (`PAR-16`, `PAR-18`, `PAR-20`, `PAR-21`).
+- **Parity matrix (`docs/parity-matrix.md`)**: **23/23** parity rows are `implemented` (documented ceilings in §4 remain explicit).
 - **Acceptance matrix (`docs/test-mapping.md`)**: Covers `T-001` through `T-060`; remaining `in_progress` items reflect documented scope boundaries (e.g., power-loss durability, disk-full, live-endpoint negative provenance, Windows compiled-probe negative transport, full standalone binary-failure matrix) rather than missing core commands.
-- **Production releases (`v0.1.0`, `v0.1.1`)**: Both were previously published only after explicit owner approval (`v0.1.0` commit `1e36498dfacf81a586c4c99675776f7425e90a9f`, `v0.1.1` commit `b9395577fabcc22ccde9c2c6b4be5691e92f7239`). Live HTTPS bootstrap and cross-version `v0.1.0` → `v0.1.1` upgrade have now been verified across all five native platforms.
+- **Production releases (`v0.1.0`, `v0.1.1`, `v1.0.0`)**: Published only after explicit owner approval (`v0.1.0` commit `1e36498dfacf81a586c4c99675776f7425e90a9f`, `v0.1.1` commit `b9395577fabcc22ccde9c2c6b4be5691e92f7239`, `v1.0.0` commit `e02b6e3bf9fea6afdf57ee03e3b6fdbccdfb854b`). Live HTTPS bootstrap and cross-version `v0.1.0` → `v0.1.1` upgrade have been verified across all five native platforms.
 
 ### Key Five-Host CI & Acceptance Evidence
 
@@ -27,6 +27,7 @@ The core AgentFoundry implementation, five-platform native CI verification, boot
 | Independent audit modes (`T-054`) | `tests/evidence/check.py` + independent auditor runs (`ctx_e48bda590664`) | Scoped acceptance passed on synthetic fixtures |
 | Release promotion & approval safety (`T-058`) | `tests/acceptance/release_promotion.py` (11), `promote_release.py` (11 + read-only approval) | Passed 5/5 hosts in [CI 48032817324](https://github.com/anquocviet/agent-foundry/actions/runs/48032817324) (local shim; no live remote mutation) |
 | Full `v1.0.0` readiness sweep (`AF-001`..`AF-018` parity, 33 negative release scenarios + Windows `rustc` probe, `clean_activation.py`, `schemas.py`, `onboarding_pilot.py`, Win32 file-ID binding) | [CI 48032817324](https://github.com/anquocviet/agent-foundry/actions/runs/48032817324) (commit `f8aa3baf0a7ddbbaf5fbd3988997c8b8370b19df`) | Passed 5/5 native hosts (`Linux x64`, `Linux arm64`, `macOS x64`, `macOS arm64`, `Windows x64`) |
+| `v1.0.0` release verification, packaging, draft & promotion (`release_id: 474621643`, 11 assets) | [CI 48063242141](https://github.com/anquocviet/agent-foundry/actions/runs/48063242141) (`e02b6e3`), [stable-candidate 48070692976](https://github.com/anquocviet/agent-foundry/actions/runs/48070692976), [draft-release 48217579596](https://github.com/anquocviet/agent-foundry/actions/runs/48217579596), [CI 48216040491](https://github.com/anquocviet/agent-foundry/actions/runs/48216040491) (`0ee5459`) | Passed; live [v1.0.0 GitHub Release](https://github.com/anquocviet/agent-foundry/releases/tag/v1.0.0) published (`draft: false`, `prerelease: false`) |
 
 ---
 

@@ -2,7 +2,7 @@
 
 Transactional agent-harness distribution, conflict-safe cross-release updater, crash recovery engine, and evidence-authenticated repository onboarding toolkit.
 
-> **Release status**: Prepared for `v1.0.0` release following five-host CI verification ([CI 48032817324](https://github.com/anquocviet/agent-foundry/actions/runs/48032817324)) and explicit owner authorization in [Release Readiness Review](docs/release-readiness-review.md).
+> **Release status**: Published `v1.0.0` ([GitHub Release](https://github.com/anquocviet/agent-foundry/releases/tag/v1.0.0), commit `e02b6e3bf9fea6afdf57ee03e3b6fdbccdfb854b`) after five-host native CI verification ([CI 48063242141](https://github.com/anquocviet/agent-foundry/actions/runs/48063242141)), stable-candidate packaging ([48070692976](https://github.com/anquocviet/agent-foundry/actions/runs/48070692976)), and verified draft/promotion ([48217579596](https://github.com/anquocviet/agent-foundry/actions/runs/48217579596)). See [Release Readiness Review](docs/release-readiness-review.md).
 
 ---
 
