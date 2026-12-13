@@ -8,7 +8,7 @@ This guide covers verified installation, day-2 maintenance, conflict resolution,
 
 | Component | Requirement | Notes |
 | --- | --- | --- |
-| **Linux / macOS bootstrap (`scripts/install.sh`)** | `bash` (>= 3.2), `curl`, `jq`, `sha256sum` or `shasum` | Verifies HTTPS release metadata, 11-asset inventory, SHA-256 checksums, and candidate identity before invoking core `install`. |
+| **Linux / macOS bootstrap (`scripts/install.sh`)** | `bash` (>= 3.2), `curl`, `jq` or `python3`, `sha256sum` or `shasum` | Verifies HTTPS release metadata, 11-asset inventory, SHA-256 checksums, and candidate identity before invoking core `install`. |
 | **Windows bootstrap (`scripts/install.ps1`)** | Windows x64, PowerShell 5.1+ | Enforces TLS 1.2, strict URL/redirect rules, SHA-256 verification, and candidate probe before invoking core `install`. |
 | **Optional: Merge & evidence** | `git` (>= 2.0.0) | Required for three-way text merges (`update`) and repository-pinned onboarding evidence (`emit_evidence_bundle.py`). |
 | **Optional: Evidence helpers** | `python3` / `python` (>= 3.10.0) | Uses Python standard library only; offline CLI maintenance (`install`, `status`, `doctor`, `recover`) does not require Python. |
@@ -31,6 +31,8 @@ bash scripts/install.sh --directory /path/to/repo --json
 # Install with optional Claude shim and Engineering Wisdom addon
 bash scripts/install.sh --directory /path/to/repo --claude --with-engineering-wisdom --json
 ```
+
+> **Tip**: In CI or shared-NAT environments hitting unauthenticated GitHub API rate limits (HTTP 403), you can optionally export `GITHUB_TOKEN` (or `GH_TOKEN`). Both bootstrap installers and `agentfoundry` send the token only to `api.github.com` and strip it before downloading release assets or following redirects.
 
 ### Windows (PowerShell 5.1+)
 

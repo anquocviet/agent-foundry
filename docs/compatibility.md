@@ -21,7 +21,7 @@ AgentFoundry builds and targets five native release platforms:
 | **Rust toolchain** | `1.90.0` (Edition `2024`, pinned in `rust-toolchain.toml` and `Cargo.lock`) | Building from source only; consumer repos run the prebuilt native binary. |
 | **Git** | `2.0.0` (`git merge-file`, `git show`, `git rev-parse`) | Optional for `install`/`status`/`doctor`/`recover`; required for three-way `update` merges and v2 onboarding evidence authentication. |
 | **Python** | `3.10.0` (stdlib only in installed skills) | Optional for CLI maintenance; required for installed onboarding/audit evidence helpers (`python3 -I -B`). Development/CI schema checks (`tests/acceptance/schemas.py`) additionally require `jsonschema` and `referencing`. |
-| **Bash bootstrap** | Bash `3.2+`, `curl`, `jq`, `sha256sum` or `shasum` | Running `scripts/install.sh` on Linux/macOS. |
+| **Bash bootstrap** | Bash `3.2+`, `curl`, `jq` or `python3`, `sha256sum` or `shasum` | Running `scripts/install.sh` on Linux/macOS. |
 | **PowerShell bootstrap & launcher** | Windows PowerShell `5.1+` | Running `scripts/install.ps1` and `scripts/agentfoundry.ps1` on Windows. |
 
 ---

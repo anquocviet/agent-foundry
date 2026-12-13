@@ -29,6 +29,46 @@ pub(crate) enum UrlContext {
     Download,
 }
 
+pub(crate) fn sanitize_token(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .bytes()
+            .any(|b| b <= 0x1f || b == 0x7f || b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn optional_api_token() -> Option<String> {
+    std::env::var("GITHUB_TOKEN")
+        .ok()
+        .and_then(|value| sanitize_token(&value))
+        .or_else(|| {
+            std::env::var("GH_TOKEN")
+                .ok()
+                .and_then(|value| sanitize_token(&value))
+        })
+}
+
+pub(crate) fn api_authorization_header(
+    url_str: &str,
+    context: UrlContext,
+    token: Option<&str>,
+) -> Option<String> {
+    if context != UrlContext::Api {
+        return None;
+    }
+    let clean = sanitize_token(token?)?;
+    let uri: ureq::http::Uri = url_str.parse().ok()?;
+    let host = uri.host()?;
+    if !host.eq_ignore_ascii_case("api.github.com") {
+        return None;
+    }
+    Some(format!("Bearer {clean}"))
+}
+
 pub(crate) fn validate_url(url_str: &str, context: UrlContext) -> crate::Result<()> {
     let uri: ureq::http::Uri = url_str.parse().map_err(|e| {
         crate::Failure::new("NETWORK_ERROR", format!("malformed URL '{url_str}': {e}"))
@@ -175,6 +215,7 @@ pub(crate) fn get_with_redirects_bounded(
 ) -> crate::Result<Vec<u8>> {
     let mut current_url = initial_url.to_string();
     validate_url(&current_url, context)?;
+    let api_token = optional_api_token();
 
     for _ in 0..=MAX_REDIRECTS {
         let remaining = deadline
@@ -216,10 +257,14 @@ pub(crate) fn get_with_redirects_bounded(
         let request_url = fixture_url.as_deref().unwrap_or(&current_url);
         #[cfg(not(feature = "fault-injection"))]
         let request_url = &current_url;
-        let mut response = match agent
+        let mut request = agent
             .get(request_url)
             .header("User-Agent", "agentfoundry")
-            .header("Accept", accept)
+            .header("Accept", accept);
+        if let Some(auth) = api_authorization_header(&current_url, context, api_token.as_deref()) {
+            request = request.header("Authorization", &auth);
+        }
+        let mut response = match request
             .config()
             .timeout_global(Some(remaining))
             .build()
@@ -727,5 +772,69 @@ mod tests {
         mismatch_dto.assets[10].name = "unexpected-file.txt".into();
         let err = validate_asset_inventory(&mismatch_dto, &meta).unwrap_err();
         assert_eq!(err.code, "INTEGRITY_FAILURE");
+    }
+
+    #[test]
+    fn api_authorization_header_scoped_to_github_api_only() {
+        assert_eq!(
+            api_authorization_header(
+                LATEST_RELEASE_API_URL,
+                UrlContext::Api,
+                Some("  tok_123 \n")
+            ),
+            Some("Bearer tok_123".to_string())
+        );
+        assert_eq!(
+            api_authorization_header(
+                "https://API.GITHUB.COM/repos/anquocviet/agent-foundry/releases/latest",
+                UrlContext::Api,
+                Some("tok_123")
+            ),
+            Some("Bearer tok_123".to_string())
+        );
+        assert_eq!(
+            api_authorization_header(
+                LATEST_RELEASE_API_URL,
+                UrlContext::Download,
+                Some("tok_123")
+            ),
+            None
+        );
+        assert_eq!(
+            api_authorization_header(
+                "https://github.com/anquocviet/agent-foundry/releases/download/v1.0.0/agentfoundry-release.json",
+                UrlContext::Download,
+                Some("tok_123")
+            ),
+            None
+        );
+        assert_eq!(
+            api_authorization_header(
+                "https://release-assets.githubusercontent.com/12345/asset.json",
+                UrlContext::Download,
+                Some("tok_123")
+            ),
+            None
+        );
+        assert_eq!(
+            api_authorization_header(LATEST_RELEASE_API_URL, UrlContext::Api, Some("")),
+            None
+        );
+        assert_eq!(
+            api_authorization_header(LATEST_RELEASE_API_URL, UrlContext::Api, Some("   \t  ")),
+            None
+        );
+        assert_eq!(
+            api_authorization_header(
+                LATEST_RELEASE_API_URL,
+                UrlContext::Api,
+                Some("bad\r\ntoken")
+            ),
+            None
+        );
+        assert_eq!(
+            api_authorization_header(LATEST_RELEASE_API_URL, UrlContext::Api, Some("bad token")),
+            None
+        );
     }
 }

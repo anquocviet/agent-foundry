@@ -119,11 +119,30 @@ function Invoke-BoundedGet([string]$initialUrl, [string]$context, [string]$accep
     $currentUrl = $initialUrl
     Validate-Url $currentUrl $context
 
+    $apiToken = $env:GITHUB_TOKEN
+    if ([string]::IsNullOrWhiteSpace($apiToken)) {
+        $apiToken = $env:GH_TOKEN
+    }
+    if (-not [string]::IsNullOrEmpty($apiToken)) {
+        $apiToken = $apiToken.Trim()
+        if ([string]::IsNullOrEmpty($apiToken) -or $apiToken -match '[\s\r\n]') {
+            $apiToken = $null
+        }
+    } else {
+        $apiToken = $null
+    }
+
     for ($i = 0; $i -le $MAX_REDIRECTS; $i++) {
         $request = [System.Net.HttpWebRequest]::Create($currentUrl)
         $request.Method = "GET"
         $request.UserAgent = "agentfoundry"
         $request.Accept = $accept
+        if ($apiToken -and $context -eq "Api") {
+            $currentUri = [System.Uri]::new($currentUrl)
+            if ($currentUri.Host.ToLowerInvariant() -eq "api.github.com") {
+                $request.Headers["Authorization"] = "Bearer $apiToken"
+            }
+        }
         $request.AllowAutoRedirect = $false
         $request.Timeout = 30000        # 30 seconds
         $request.ReadWriteTimeout = 60000

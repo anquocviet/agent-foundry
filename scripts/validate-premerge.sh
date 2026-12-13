@@ -6,6 +6,9 @@ cd "$root"
 cargo fmt --all --check
 cargo test --workspace --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+python3 scripts/audit-licenses.py --offline --target x86_64-unknown-linux-gnu
+python3 -B tests/acceptance/audit_licenses.py
+python3 -B tests/acceptance/install_sh.py
 python3 scripts/package-local.py
 version=$(./target/release/agentfoundry --version --json | python3 -c "import json, sys; print(json.load(sys.stdin)['data']['version'])")
 binary="artifacts/$version/agentfoundry-linux-x64"
