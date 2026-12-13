@@ -125,7 +125,8 @@ def build_probe_pair(work, trace, export_path):
 def main():
     binary = Path(sys.argv[1]).resolve()
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(('AF_', 'AGENTFOUNDRY_'))}
+           if not key.startswith(('AF_', 'AGENTFOUNDRY_'))
+           and key not in ('GITHUB_TOKEN', 'GH_TOKEN')}
     with tempfile.TemporaryDirectory(prefix='af-release-negative-') as temp:
         work = Path(temp)
         root = work / 'consumer'
@@ -169,6 +170,7 @@ def main():
                             for key in ('name', 'checksum_name')]])
         routes = {}
         requests = []
+        auth_headers = []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -176,6 +178,7 @@ def main():
 
             def do_GET(self):
                 requests.append(self.path)
+                auth_headers.append((self.path, self.headers.get('Authorization')))
                 status, body, headers, delay, truncated = routes.get(
                     self.path, (404, b'', {}, 0, False))
                 if status == 0:
@@ -217,6 +220,7 @@ def main():
             routes[active_prefix + asset['checksum_name']] = (
                 200, f"{sha}  {asset['name']}\n".encode(), {}, 0, False)
             requests.clear()
+            auth_headers.clear()
             trace.unlink(missing_ok=True)
 
         def check(name, error, launches=0, code=1, message=None, args=('update',)):
@@ -239,6 +243,16 @@ def main():
             check('valid release observation', 'OK', code=0, args=('status', '--check-updates'))
             reset()
             check('valid verified probe preview', 'OK', launches=1, code=0, args=('update', '--dry-run'))
+            reset()
+            before_token = snapshot(root)
+            token_env = dict(env, GITHUB_TOKEN='af-test-token-123')
+            cli(selected, root, token_env, 'update', '--dry-run', code=0, error='OK', launcher=launcher)
+            assert snapshot(root) == before_token, 'GITHUB_TOKEN update dry-run mutated consumer'
+            assert (latest, 'Bearer af-test-token-123') in auth_headers, auth_headers
+            download_auths = [(p, h) for p, h in auth_headers if p != latest]
+            assert download_auths and all(h is None for _, h in download_auths), auth_headers
+            count += 1
+            print('GITHUB_TOKEN scoped to API only: OK; probes=1; consumer unchanged', flush=True)
             for field, wrong, message in (
                     ('version', '99.0.0', 'candidate version mismatch'),
                     ('source', 'b' * 40, 'candidate source identity mismatch'),

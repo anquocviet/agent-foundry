@@ -64,7 +64,10 @@ The core AgentFoundry implementation, five-platform native CI verification, boot
     - `BSD-3-Clause`: 1 crate (`subtle`)
     - `CDLA-Permissive-2.0`: 1 crate (`webpki-roots`)
     - `(MIT OR Apache-2.0) AND Unicode-3.0`: 1 crate (`unicode-ident`)
-  - *Note*: Platform-specific Windows/macOS crates (`windows-sys`/`winapi` transitive targets) were not enumerated separately in the Linux offline `cargo metadata` run.
+  - **Multi-platform dependency license inventory (`scripts/audit-licenses.py --all-targets`)**: Verified across all five supported release targets (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) with **zero** copyleft (`GPL`/`AGPL`/`LGPL`) or unapproved licenses:
+    - `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`: identical resolved set of **44 external crates** (including `libc`).
+    - `x86_64-pc-windows-msvc`: **44 external crates**, replacing `libc` (`MIT OR Apache-2.0`) with `winapi 0.3.9` (`MIT/Apache-2.0`); no extra native TLS crates are pulled because `ureq` uses `rustls`.
+    - Continuous automation: per-host license verification in `.github/workflows/ci.yml`, weekly cross-target license + `cargo audit` checks in `.github/workflows/dependency-audit.yml`, and grouped dependency updates in `.github/dependabot.yml`.
 - **Python runtime scripts**: Use Python standard library only in installed consumer skills and acceptance runners (`jsonschema` + `referencing` are development/CI schema-test prerequisites only).
 
 ---
