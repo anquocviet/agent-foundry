@@ -464,11 +464,13 @@ jobs:
             local attempt=1
             local max_attempts=3
             local delay=5
+            local rc=0
             while :; do
               if "$@"; then
                 return 0
+              else
+                rc=$?
               fi
-              local rc=$?
               if [ "$attempt" -ge "$max_attempts" ]; then
                 return "$rc"
               fi
@@ -477,6 +479,25 @@ jobs:
               attempt=$((attempt + 1))
               delay=$((delay * 3))
             done
+          }
+          assert_release_observation() {
+            python - "$1" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding='utf-8'))['data']
+          assert data['release_observation']['repository'] == 'anquocviet/agent-foundry'
+          assert data['release_observation']['metadata']['tag']
+          PY
+          }
+          is_http_403_json() {
+            python - "$1" <<'PY'
+          import json, sys
+          try:
+              doc = json.load(open(sys.argv[1], encoding='utf-8'))
+          except Exception:
+              sys.exit(1)
+          errors = doc.get('errors') or []
+          sys.exit(0 if any('HTTP status 403' in err.get('message', '') for err in errors) else 1)
+          PY
           }
           root="$RUNNER_TEMP/live-bootstrap-consumer"
           rm -rf "$root"
@@ -487,18 +508,53 @@ jobs:
             bash scripts/install.sh --directory "$root" --claude --json
           }
           run_live_retry install_with_retry
+
+          # Verify the PR build's authenticated release_client works live on macOS & Linux arm64
+          pr_status_with_retry() {
+            "${{ matrix.binary }}" status --directory "$root" --check-updates --json > "$RUNNER_TEMP/pr-live-status.json"
+          }
+          run_live_retry pr_status_with_retry
+          assert_release_observation "$RUNNER_TEMP/pr-live-status.json"
+
+          "$root/scripts/bin/agentfoundry" doctor --directory "$root" --json
+
+          installed_version="$("$root/scripts/bin/agentfoundry" --version --json | python -c 'import json,sys; print(json.load(sys.stdin)["data"]["version"])')"
           status_with_retry() {
             "$root/scripts/bin/agentfoundry" status --directory "$root" --check-updates --json > "$RUNNER_TEMP/live-status.json"
           }
-          run_live_retry status_with_retry
-          python - "$RUNNER_TEMP/live-status.json" <<'PY'
-          import json, sys
-          data = json.load(open(sys.argv[1]))['data']
-          assert data['release_observation']['repository'] == 'anquocviet/agent-foundry'
-          assert data['release_observation']['metadata']['tag']
-          PY
-          "$root/scripts/bin/agentfoundry" doctor --directory "$root" --json
-          run_live_retry "$root/scripts/bin/agentfoundry" update --directory "$root" --json
+          status_rc=0
+          if run_live_retry status_with_retry; then
+            status_rc=0
+          else
+            status_rc=$?
+          fi
+          if [ "$status_rc" -eq 0 ]; then
+            assert_release_observation "$RUNNER_TEMP/live-status.json"
+          elif [ "$installed_version" = "1.0.0" ] && is_http_403_json "$RUNNER_TEMP/live-status.json"; then
+            echo "Warning: published v1.0.0 binary hit unauthenticated GitHub API HTTP 403 on status --check-updates (lacks GITHUB_TOKEN support; PR build already verified above)." >&2
+          else
+            cat "$RUNNER_TEMP/live-status.json" >&2 || true
+            exit "$status_rc"
+          fi
+
+          update_with_retry() {
+            "$root/scripts/bin/agentfoundry" update --directory "$root" --json > "$RUNNER_TEMP/live-update.json"
+          }
+          update_rc=0
+          if run_live_retry update_with_retry; then
+            update_rc=0
+          else
+            update_rc=$?
+          fi
+          if [ "$update_rc" -eq 0 ]; then
+            cat "$RUNNER_TEMP/live-update.json"
+          elif [ "$installed_version" = "1.0.0" ] && is_http_403_json "$RUNNER_TEMP/live-update.json"; then
+            echo "Warning: published v1.0.0 binary hit unauthenticated GitHub API HTTP 403 on update; verifying offline update invariance instead." >&2
+            "$root/scripts/bin/agentfoundry" update --offline --directory "$root" --json
+          else
+            cat "$RUNNER_TEMP/live-update.json" >&2 || true
+            exit "$update_rc"
+          fi
 
       - name: Native macOS and Linux arm64 published upgrade 0.1.0 to 0.1.1
         if: github.event_name == 'workflow_dispatch' && inputs.published_upgrade && (runner.os == 'macOS' || matrix.target == 'aarch64-unknown-linux-gnu')
